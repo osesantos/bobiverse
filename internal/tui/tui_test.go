@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/mock"
 	"github.com/osesantos/bobiverse/internal/replicant"
 )
@@ -78,8 +79,16 @@ func typeText(m *Model, s string) { send(m, strings.Split(s, "")...) }
 
 var t0 = time.Date(2026, 12, 28, 22, 0, 0, 0, time.UTC)
 
-func newModel(keys *memKeys) *Model {
-	m := New(mock.New(1, t0), keys, &stubAccounts{}, func() time.Time { return t0 }, "")
+func testLocal(dir string) Local {
+	return Local{Dir: dir, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(dir, func() time.Time { return t0 })}
+}
+
+func newModel(t *testing.T, keys *memKeys) *Model {
+	return newModelIn(t.TempDir(), keys)
+}
+
+func newModelIn(dir string, keys *memKeys) *Model {
+	m := New(mock.New(1, t0), keys, &stubAccounts{}, testLocal(dir), func() time.Time { return t0 }, "")
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	return m
 }
@@ -103,7 +112,7 @@ func press(m *Model, keys ...string) {
 func screen(m *Model) string { return ansi.Strip(m.View().Content) }
 
 func TestEveryTabRendersInsideViewport(t *testing.T) {
-	m := newModel(&memKeys{})
+	m := newModel(t, &memKeys{})
 	for i, name := range tabNames {
 		press(m, string(rune('1'+i)))
 		out := screen(m)
@@ -124,7 +133,7 @@ func TestEveryTabRendersInsideViewport(t *testing.T) {
 
 func TestStoreTokenNeverShowsIt(t *testing.T) {
 	keys := &memKeys{}
-	m := newModel(keys)
+	m := newModel(t, keys)
 	press(m, "5", "enter")
 	if !m.editing {
 		t.Fatal("enter on UPLINK did not open the token input")
@@ -145,7 +154,7 @@ func TestStoreTokenNeverShowsIt(t *testing.T) {
 
 func TestDeleteTokenNeedsConfirmation(t *testing.T) {
 	keys := &memKeys{token: "abcdefgh"}
-	m := newModel(keys)
+	m := newModel(t, keys)
 	press(m, "5", "d", "n")
 	if keys.token == "" {
 		t.Fatal("deleted without confirmation")
@@ -158,7 +167,7 @@ func TestDeleteTokenNeedsConfirmation(t *testing.T) {
 
 func TestEscCancelsInputWithoutSaving(t *testing.T) {
 	keys := &memKeys{}
-	m := newModel(keys)
+	m := newModel(t, keys)
 	press(m, "5", "enter", "x", "y", "esc")
 	if keys.token != "" || m.editing {
 		t.Fatal("esc should cancel without saving")
@@ -166,7 +175,7 @@ func TestEscCancelsInputWithoutSaving(t *testing.T) {
 }
 
 func TestTooSmall(t *testing.T) {
-	m := newModel(&memKeys{})
+	m := newModel(t, &memKeys{})
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	if !strings.Contains(screen(m), "too small") {
 		t.Fatal("expected too-small notice")
@@ -224,7 +233,7 @@ func TestThemeSwitchRepaints(t *testing.T) {
 background = "#000000"
 foreground = "#ffffff"
 `)
-	m := New(mock.New(1, t0), &memKeys{}, &stubAccounts{}, func() time.Time { return t0 }, dir)
+	m := New(mock.New(1, t0), &memKeys{}, &stubAccounts{}, testLocal(t.TempDir()), func() time.Time { return t0 }, dir)
 	if hexOf(pal.Primary) != "#111111" {
 		t.Fatal("startup palette not taken from Omarchy")
 	}
@@ -243,7 +252,7 @@ func stub(m *Model) *stubAccounts { return m.accounts.(*stubAccounts) }
 
 func TestRegisterThenVerifyStoresToken(t *testing.T) {
 	keys := &memKeys{}
-	m := newModel(keys)
+	m := newModel(t, keys)
 	send(m, "5", "r")
 	if m.acct == nil || m.acct.mode != modeCreate {
 		t.Fatal("r without a token should open the popup in create mode")
@@ -273,7 +282,7 @@ func TestRegisterThenVerifyStoresToken(t *testing.T) {
 }
 
 func TestToggleSwitchesToRotateForm(t *testing.T) {
-	m := newModel(&memKeys{})
+	m := newModel(t, &memKeys{})
 	send(m, "5", "r", "tab")
 	typeText(m, "bob@example.com")
 	send(m, "tab", "tab", "tab", "tab")
@@ -296,7 +305,7 @@ func TestToggleSwitchesToRotateForm(t *testing.T) {
 }
 
 func TestRotateIsDefaultWithToken(t *testing.T) {
-	m := newModel(&memKeys{token: "existing"})
+	m := newModel(t, &memKeys{token: "existing"})
 	send(m, "5", "r")
 	if m.acct.mode != modeRotate {
 		t.Fatal("with a stored token the popup should open on rotate")
@@ -304,7 +313,7 @@ func TestRotateIsDefaultWithToken(t *testing.T) {
 }
 
 func TestInvalidEmailNeverCallsAPI(t *testing.T) {
-	m := newModel(&memKeys{})
+	m := newModel(t, &memKeys{})
 	send(m, "5", "r", "tab")
 	typeText(m, "not-an-email")
 	send(m, "tab", "tab", "enter")
@@ -314,7 +323,7 @@ func TestInvalidEmailNeverCallsAPI(t *testing.T) {
 }
 
 func TestAPIErrorKeepsPopupOpen(t *testing.T) {
-	m := newModel(&memKeys{})
+	m := newModel(t, &memKeys{})
 	stub(m).err = errors.New("duplicate email")
 	send(m, "5", "r", "tab")
 	typeText(m, "bob@example.com")
@@ -327,9 +336,84 @@ func TestAPIErrorKeepsPopupOpen(t *testing.T) {
 }
 
 func TestEscClosesPopup(t *testing.T) {
-	m := newModel(&memKeys{})
+	m := newModel(t, &memKeys{})
 	send(m, "5", "r", "esc")
 	if m.acct != nil {
 		t.Fatal("esc should close the popup")
+	}
+}
+
+func registerBob(m *Model) {
+	send(m, "5", "r", "tab")
+	typeText(m, "bob@example.com")
+	send(m, "tab")
+	typeText(m, "Bob")
+	send(m, "tab", "enter")
+}
+
+func TestRequestSavesProfileAndResumesAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	m := newModelIn(dir, &memKeys{})
+	registerBob(m)
+
+	saved, _ := localstate.Profiles{Dir: dir}.Load()
+	if saved.Email != "bob@example.com" || saved.Name != "Bob" {
+		t.Fatalf("profile = %+v", saved)
+	}
+
+	restarted := newModelIn(dir, &memKeys{})
+	send(restarted, "5")
+	if !strings.Contains(screen(restarted), "waiting for verification") {
+		t.Fatal("UPLINK should show the pending email")
+	}
+	send(restarted, "r")
+	if restarted.acct.stage != stageVerify || !strings.Contains(screen(restarted), "bob@example.com") {
+		t.Fatal("a pending request should reopen at the verify step")
+	}
+	send(restarted, "up")
+	if restarted.acct.stage != stageRequest || restarted.acct.value("Email") != "bob@example.com" {
+		t.Fatal("up should go back to the form with the email kept")
+	}
+}
+
+func TestVerifySavesReplicantButNeverTheToken(t *testing.T) {
+	dir := t.TempDir()
+	m := newModelIn(dir, &memKeys{})
+	registerBob(m)
+	typeText(m, "abc")
+	send(m, "enter")
+
+	saved, _ := localstate.Profiles{Dir: dir}.Load()
+	if saved.ReplicantCode != "C2AF4A82" || saved.VerifiedAt.IsZero() {
+		t.Fatalf("profile = %+v", saved)
+	}
+	if m.local.Cache.Stats().Entries != 0 {
+		t.Fatal("pending request should be cleared after verify")
+	}
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if b, _ := os.ReadFile(path); strings.Contains(string(b), "stub-token") {
+			t.Errorf("API token written to %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(m, "5")
+	if !strings.Contains(screen(m), "bob-1 C2AF4A82") {
+		t.Fatal("UPLINK should show the verified replicant")
+	}
+}
+
+func TestPopupPrefillsFromProfile(t *testing.T) {
+	dir := t.TempDir()
+	_ = localstate.Profiles{Dir: dir}.Save(localstate.Profile{Email: "bob@example.com", Name: "Bob"})
+	m := newModelIn(dir, &memKeys{})
+	send(m, "5", "r")
+	if m.acct.value("Email") != "bob@example.com" || m.acct.value("Name") != "Bob" {
+		t.Fatal("popup should prefill email and name from the profile")
 	}
 }

@@ -410,6 +410,8 @@ func (m *Model) uplinkView(h int) string {
 		"",
 		sMuted.Render("API token   ") + tokenLine,
 		sMuted.Render("Vault       ") + sText.Render("Secret Service keyring · service \"bobiverse\""),
+		sMuted.Render("Account     ") + m.accountLine(),
+		sMuted.Render("Local data  ") + sText.Render(m.local.Dir) + sMuted.Render(m.cacheLine()),
 		sMuted.Render("Endpoint    ") + sText.Render("https://api.replicant.space/v1"),
 		sMuted.Render("Data source ") + sWarn.Render(strings.ToUpper(s.Source)) + sMuted.Render("  · live data arrives with bobd"),
 		sMuted.Render("Rate budget ") + sText.Render("120 reads/min · 60 actions/min per token"),
@@ -434,4 +436,20 @@ func (m *Model) uplinkView(h int) string {
 	)
 	w := min(m.w, 90)
 	return lipgloss.PlaceHorizontal(m.w, lipgloss.Center, panel("UPLINK", strings.Join(lines, "\n"), w, h, true))
+}
+
+func (m *Model) accountLine() string {
+	p := m.profile
+	switch {
+	case p.ReplicantCode != "":
+		return sText.Render(p.Email) + sMuted.Render(" · ") + sPrimary.Render(p.ReplicantName+" "+p.ReplicantCode)
+	case p.Email != "":
+		return sText.Render(p.Email) + sWarn.Render(" · waiting for verification")
+	}
+	return sMuted.Render("unknown — register or rotate with r")
+}
+
+func (m *Model) cacheLine() string {
+	s := m.local.Cache.Stats()
+	return fmt.Sprintf("  · cache %d entries, %.1f KB", s.Entries, float64(s.Bytes)/1024)
 }

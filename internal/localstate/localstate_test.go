@@ -1,0 +1,71 @@
+package localstate
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestDirHonoursXDG(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-test")
+	if d, _ := Dir(); d != "/tmp/xdg-test/bobiverse" {
+		t.Fatalf("Dir = %q", d)
+	}
+}
+
+func TestProfileRoundTrip(t *testing.T) {
+	p := Profiles{Dir: t.TempDir()}
+	if got, err := p.Load(); err != nil || got != (Profile{}) {
+		t.Fatalf("empty Load = %+v, %v", got, err)
+	}
+	want := Profile{Email: "bob@example.com", Name: "Bob", ReplicantCode: "C2AF4A82"}
+	if err := p.Save(want); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := p.Load(); got != want {
+		t.Fatalf("Load = %+v", got)
+	}
+	fi, _ := os.Stat(filepath.Join(p.Dir, "profile.json"))
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("profile perms %v, want 0600", fi.Mode().Perm())
+	}
+}
+
+func TestCacheFreshStaleAndStats(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	c := NewCache(t.TempDir(), func() time.Time { return now })
+
+	var got map[string]int
+	if _, ok, _ := c.Get("inventory", &got); ok {
+		t.Fatal("empty cache returned a value")
+	}
+	if err := c.Put("replicants/57F0F6C8", map[string]int{"hull": 92}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	e, ok, err := c.Get("replicants/57F0F6C8", &got)
+	if err != nil || !ok || !e.Fresh || got["hull"] != 92 {
+		t.Fatalf("fresh Get = %+v %v %v %v", e, ok, err, got)
+	}
+	now = now.Add(2 * time.Minute)
+	e, ok, _ = c.Get("replicants/57F0F6C8", &got)
+	if !ok || e.Fresh {
+		t.Fatal("expired entry should come back stale")
+	}
+	s := c.Stats()
+	if s.Entries != 1 || s.Hits != 1 || s.Misses != 2 || s.Bytes == 0 {
+		t.Fatalf("stats = %+v", s)
+	}
+	if err := c.Delete("replicants/57F0F6C8"); err != nil || c.Stats().Entries != 0 {
+		t.Fatal("delete failed")
+	}
+}
+
+func TestCacheRejectsPathTricks(t *testing.T) {
+	c := NewCache(t.TempDir(), time.Now)
+	for _, k := range []string{"", "../escape", "a/../b", "/abs", "a b", "a//b"} {
+		if err := c.Put(k, 1, time.Minute); err == nil {
+			t.Errorf("key %q accepted", k)
+		}
+	}
+}

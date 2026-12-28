@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/replicant"
 )
 
@@ -58,7 +59,22 @@ type accountForm struct {
 	busy   bool
 	info   string
 	err    string
+	email  string
+	name   string
 }
+
+// pendingAccount is cached between the request and the verify step, so a restart resumes at verify.
+type pendingAccount struct {
+	Mode        accountMode `json:"mode"`
+	Email       string      `json:"email"`
+	Message     string      `json:"message"`
+	RequestedAt time.Time   `json:"requested_at"`
+}
+
+const (
+	pendingKey = "account/pending"
+	pendingTTL = time.Hour
+)
 
 func newInput(placeholder, value string, secret bool) textinput.Model {
 	in := textinput.New()
@@ -73,9 +89,9 @@ func newInput(placeholder, value string, secret bool) textinput.Model {
 	return in
 }
 
-func newAccountForm(mode accountMode) *accountForm {
-	f := &accountForm{mode: mode}
-	f.build("")
+func newAccountForm(mode accountMode, pr localstate.Profile) *accountForm {
+	f := &accountForm{mode: mode, email: pr.Email, name: pr.Name}
+	f.build(pr.Email)
 	return f
 }
 
@@ -90,7 +106,7 @@ func (f *accountForm) build(email string) {
 		f.labels = []string{"Email", "Name", "Timezone"}
 		f.inputs = []textinput.Model{
 			newInput("bob@example.com", email, false),
-			newInput("Bob", "", false),
+			newInput("Bob", f.name, false),
 			newInput("Europe/London or +02:00", localTimezone(), false),
 		}
 	default:
@@ -162,7 +178,14 @@ func (m *Model) openAccount() tea.Cmd {
 	if m.token != "" {
 		mode = modeRotate
 	}
-	m.acct = newAccountForm(mode)
+	m.acct = newAccountForm(mode, m.profile)
+	var p pendingAccount
+	if e, ok, _ := m.local.Cache.Get(pendingKey, &p); ok && e.Fresh {
+		f := m.acct
+		f.mode, f.email, f.stage = p.Mode, p.Email, stageVerify
+		f.info = fmt.Sprintf("%s (sent to %s %s ago)", p.Message, p.Email, ago(m.now, p.RequestedAt))
+		f.build("")
+	}
 	return m.acct.focusCmd()
 }
 
@@ -180,6 +203,12 @@ func (m *Model) updateAccount(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case k == "tab" || k == "down":
 		f.focus = min(f.focus+1, last)
+		return f.focusCmd()
+	case (k == "shift+tab" || k == "up") && f.stage == stageVerify:
+		f.stage, f.err, f.info = stageRequest, "", ""
+		f.focus = 0
+		f.build(f.email)
+		_ = m.local.Cache.Delete(pendingKey)
 		return f.focusCmd()
 	case k == "shift+tab" || k == "up":
 		f.focus = max(f.focus-1, 0)
@@ -245,6 +274,8 @@ func (m *Model) accountResult(msg tea.Msg) tea.Cmd {
 			f.err = msg.err.Error()
 			return nil
 		}
+		f.email = f.value("Email")
+		m.rememberRequest(f, msg.message)
 		f.err, f.info, f.stage = "", msg.message, stageVerify
 		f.build("")
 		return f.focusCmd()
@@ -255,6 +286,9 @@ func (m *Model) accountResult(msg tea.Msg) tea.Cmd {
 		}
 		err := m.keys.Save(msg.v.Token)
 		m.loadToken()
+		if err == nil {
+			err = m.rememberVerified(msg.v)
+		}
 		m.acct = nil
 		ok := "API token stored in the OS keyring"
 		if msg.v.ReplicantCode != "" {
@@ -311,6 +345,9 @@ func (m *Model) accountPopup() string {
 		lines = append(lines, "")
 	}
 	hints := "tab next · enter send · esc close"
+	if f.stage == stageVerify {
+		hints = "↑ back to the form · " + hints
+	}
 	if f.stage == stageRequest {
 		hints = "←/→ switch mode · " + hints
 	}
@@ -324,4 +361,22 @@ func (m *Model) accountPopup() string {
 
 func (m *Model) accountOverlay(h int) string {
 	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, m.accountPopup())
+}
+
+// rememberRequest saves what the user typed and the pending verify step; failures only cost the convenience.
+func (m *Model) rememberRequest(f *accountForm, message string) {
+	m.profile.Email = f.value("Email")
+	if f.mode == modeCreate {
+		m.profile.Name, m.profile.Timezone = f.value("Name"), f.value("Timezone")
+	}
+	m.profile.UpdatedAt = m.now
+	_ = m.local.Profiles.Save(m.profile)
+	_ = m.local.Cache.Put(pendingKey, pendingAccount{Mode: f.mode, Email: f.email, Message: message, RequestedAt: m.now}, pendingTTL)
+}
+
+func (m *Model) rememberVerified(v replicant.Verification) error {
+	m.profile.ReplicantCode, m.profile.ReplicantName = v.ReplicantCode, v.ReplicantName
+	m.profile.VerifiedAt, m.profile.UpdatedAt = m.now, m.now
+	_ = m.local.Cache.Delete(pendingKey)
+	return m.local.Profiles.Save(m.profile)
 }

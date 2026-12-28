@@ -68,6 +68,20 @@ Already have a token? Press `enter` on UPLINK to paste it. Press `d` to delete i
 The keyring entry is Secret Service, service `bobiverse`.
 The token never goes to disk, config or git.
 
+## Local data
+
+Non-secret state lives in `~/.config/bobiverse/` (it follows `$XDG_CONFIG_HOME`).
+
+| File | What |
+|---|---|
+| `profile.json` | Email, name, timezone, replicant code and name |
+| `cache/<key>.json` | Cached responses and state, each with `stored_at` and `expires_at` |
+
+- 🔐 The API token is **never** written here. It stays in the keyring.
+- 📝 Files are written atomically and are readable only by you (`0600`, folder `0700`).
+- ⏳ Expired entries still load, so the TUI can show the last known value while it refreshes.
+- 🔁 A pending register or rotate request is cached for an hour, so bobctl reopens straight at the verify step after a restart.
+
 ## Theme
 
 - 🌈 **Follows Omarchy.** bobctl reads the active palette from `~/.local/state/omarchy/current/theme/colors.toml`, like kb and Skipper.
@@ -88,6 +102,7 @@ Live data will come from `bobd` (see the milestone 1 plan).
 | `internal/game` | Read-only fleet model the clients render |
 | `internal/mock` | Deterministic simulated universe |
 | `internal/replicant` | Replicant Space API client (account calls for now) |
+| `internal/localstate` | Profile and response cache under `~/.config/bobiverse` |
 | `internal/secret` | API token in the OS keyring |
 | `internal/tui` | Bubble Tea v2 views and the Omarchy-aware theme |
 | `assets/` | Icon and desktop entry used by `make install` |

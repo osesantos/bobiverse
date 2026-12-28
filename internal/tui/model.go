@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/localstate"
 )
 
 const (
@@ -19,6 +20,19 @@ const (
 // Feed supplies fleet state; today the mock, later the bobd client.
 type Feed interface {
 	Snapshot(now time.Time) game.Snapshot
+}
+
+// ProfileStore persists the non-secret account facts.
+type ProfileStore interface {
+	Load() (localstate.Profile, error)
+	Save(localstate.Profile) error
+}
+
+// Local is the on-disk state under ~/.config/bobiverse.
+type Local struct {
+	Dir      string
+	Profiles ProfileStore
+	Cache    *localstate.Cache
 }
 
 // KeyStore persists the API token outside the repo and outside config files.
@@ -49,6 +63,8 @@ type Model struct {
 	feed     Feed
 	keys     KeyStore
 	accounts Accounts
+	local    Local
+	profile  localstate.Profile
 	clock    func() time.Time
 
 	themeDir string
@@ -76,17 +92,18 @@ type Model struct {
 }
 
 // New builds the model; themeDir is the Omarchy state dir, or "" to keep the built-in palette.
-func New(feed Feed, keys KeyStore, accounts Accounts, clock func() time.Time, themeDir string) *Model {
+func New(feed Feed, keys KeyStore, accounts Accounts, local Local, clock func() time.Time, themeDir string) *Model {
 	usePalette(ResolvePalette(themeDir))
 	in := textinput.New()
 	in.Placeholder = "paste your Replicant Space API token"
 	in.EchoMode = textinput.EchoPassword
 	in.EchoCharacter = '•'
 	in.CharLimit = 256
-	m := &Model{feed: feed, keys: keys, accounts: accounts, clock: clock, input: in, themeDir: themeDir}
+	m := &Model{feed: feed, keys: keys, accounts: accounts, local: local, clock: clock, input: in, themeDir: themeDir}
 	m.now = clock()
 	m.snap = feed.Snapshot(m.now)
 	m.loadToken()
+	m.profile, _ = local.Profiles.Load()
 	return m
 }
 
