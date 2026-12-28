@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	service = "bobiverse"
+	service = "bobctl"
 	user    = "replicant-space-api-token"
 )
 

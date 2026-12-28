@@ -80,7 +80,8 @@ func typeText(m *Model, s string) { send(m, strings.Split(s, "")...) }
 var t0 = time.Date(2026, 12, 28, 22, 0, 0, 0, time.UTC)
 
 func testLocal(dir string) Local {
-	return Local{Dir: dir, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(dir, func() time.Time { return t0 })}
+	cache := filepath.Join(dir, "cache")
+	return Local{ConfigDir: dir, CacheDir: cache, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(cache, func() time.Time { return t0 })}
 }
 
 func newModel(t *testing.T, keys *memKeys) *Model {

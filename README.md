@@ -65,17 +65,19 @@ Rotating invalidates the old token once you verify.
 
 Already have a token? Press `enter` on UPLINK to paste it. Press `d` to delete it.
 
-The keyring entry is Secret Service, service `bobiverse`.
+The keyring entry is Secret Service, service `bobctl`.
 The token never goes to disk, config or git.
 
 ## Local data
 
-Non-secret state lives in `~/.config/bobiverse/` (it follows `$XDG_CONFIG_HOME`).
+bobctl follows the XDG base directories.
 
-| File | What |
+| Path | What |
 |---|---|
-| `profile.json` | Email, name, timezone, replicant code and name |
-| `cache/<key>.json` | Cached responses and state, each with `stored_at` and `expires_at` |
+| `~/.config/bobctl/profile.json` | Email, name, timezone, replicant code and name |
+| `~/.cache/bobctl/<key>.json` | Cached responses and state, each with `stored_at` and `expires_at` |
+
+`$XDG_CONFIG_HOME` and `$XDG_CACHE_HOME` are honoured. Deleting the cache folder is always safe.
 
 - 🔐 The API token is **never** written here. It stays in the keyring.
 - 📝 Files are written atomically and are readable only by you (`0600`, folder `0700`).
@@ -102,7 +104,7 @@ Live data will come from `bobd` (see the milestone 1 plan).
 | `internal/game` | Read-only fleet model the clients render |
 | `internal/mock` | Deterministic simulated universe |
 | `internal/replicant` | Replicant Space API client (account calls for now) |
-| `internal/localstate` | Profile and response cache under `~/.config/bobiverse` |
+| `internal/localstate` | Profile (`~/.config/bobctl`) and response cache (`~/.cache/bobctl`) |
 | `internal/secret` | API token in the OS keyring |
 | `internal/tui` | Bubble Tea v2 views and the Omarchy-aware theme |
 | `assets/` | Icon and desktop entry used by `make install` |

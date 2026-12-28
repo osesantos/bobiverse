@@ -1,5 +1,5 @@
-// Package localstate keeps non-secret client state under ~/.config/bobiverse: the profile and a response cache.
-// The API token never lands here; it lives in the OS keyring.
+// Package localstate keeps non-secret client state on disk: the profile in the XDG config dir
+// and the response cache in the XDG cache dir. The API token never lands here; it lives in the OS keyring.
 package localstate
 
 import (
@@ -10,13 +10,24 @@ import (
 	"path/filepath"
 )
 
-// Dir is $XDG_CONFIG_HOME/bobiverse, usually ~/.config/bobiverse.
-func Dir() (string, error) {
+const app = "bobctl"
+
+// ConfigDir is $XDG_CONFIG_HOME/bobctl, usually ~/.config/bobctl.
+func ConfigDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "bobiverse"), nil
+	return filepath.Join(base, app), nil
+}
+
+// CacheDir is $XDG_CACHE_HOME/bobctl, usually ~/.cache/bobctl.
+func CacheDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, app), nil
 }
 
 // writeJSON writes v atomically with owner-only permissions, so a crash never leaves a half-written file.

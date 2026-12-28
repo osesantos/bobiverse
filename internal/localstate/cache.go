@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Cache stores JSON values under dir/cache, one file per key, each with its own expiry.
+// Cache stores JSON values in dir, one file per key, each with its own expiry.
 type Cache struct {
 	dir          string
 	now          func() time.Time
@@ -33,10 +33,10 @@ type Entry struct {
 var validKey = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 
 func NewCache(dir string, now func() time.Time) *Cache {
-	return &Cache{dir: filepath.Join(dir, "cache"), now: now}
+	return &Cache{dir: dir, now: now}
 }
 
-// file maps a key such as "replicants/57F0F6C8" to cache/replicants__57F0F6C8.json.
+// file maps a key such as "replicants/57F0F6C8" to replicants__57F0F6C8.json.
 func (c *Cache) file(key string) (string, error) {
 	if !validKey.MatchString(key) || strings.Contains(key, "..") {
 		return "", fmt.Errorf("invalid cache key %q", key)

@@ -7,10 +7,14 @@ import (
 	"time"
 )
 
-func TestDirHonoursXDG(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-test")
-	if d, _ := Dir(); d != "/tmp/xdg-test/bobiverse" {
-		t.Fatalf("Dir = %q", d)
+func TestDirsHonourXDG(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-config")
+	t.Setenv("XDG_CACHE_HOME", "/tmp/xdg-cache")
+	if d, _ := ConfigDir(); d != "/tmp/xdg-config/bobctl" {
+		t.Fatalf("ConfigDir = %q", d)
+	}
+	if d, _ := CacheDir(); d != "/tmp/xdg-cache/bobctl" {
+		t.Fatalf("CacheDir = %q", d)
 	}
 }
 

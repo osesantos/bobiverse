@@ -28,11 +28,12 @@ type ProfileStore interface {
 	Save(localstate.Profile) error
 }
 
-// Local is the on-disk state under ~/.config/bobiverse.
+// Local is the on-disk state: profile in ConfigDir, cache in CacheDir.
 type Local struct {
-	Dir      string
-	Profiles ProfileStore
-	Cache    *localstate.Cache
+	ConfigDir string
+	CacheDir  string
+	Profiles  ProfileStore
+	Cache     *localstate.Cache
 }
 
 // KeyStore persists the API token outside the repo and outside config files.

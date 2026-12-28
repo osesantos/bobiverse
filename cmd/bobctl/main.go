@@ -22,15 +22,22 @@ func (keyring) Save(t string) error   { return secret.Save(t) }
 func (keyring) Delete() error         { return secret.Delete() }
 
 func main() {
-	dir, err := localstate.Dir()
+	cfg, err := localstate.ConfigDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "bobctl:", err)
-		os.Exit(1)
+		fail(err)
 	}
-	local := tui.Local{Dir: dir, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(dir, time.Now)}
+	cache, err := localstate.CacheDir()
+	if err != nil {
+		fail(err)
+	}
+	local := tui.Local{ConfigDir: cfg, CacheDir: cache, Profiles: localstate.Profiles{Dir: cfg}, Cache: localstate.NewCache(cache, time.Now)}
 	feed := mock.New(uint64(time.Now().UnixNano()), time.Now())
 	if _, err := tea.NewProgram(tui.New(feed, keyring{}, replicant.New(), local, time.Now, tui.OmarchyDir())).Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "bobctl:", err)
-		os.Exit(1)
+		fail(err)
 	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "bobctl:", err)
+	os.Exit(1)
 }
