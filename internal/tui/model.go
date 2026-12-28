@@ -28,12 +28,12 @@ type ProfileStore interface {
 	Save(localstate.Profile) error
 }
 
-// Local is the on-disk state: profile in ConfigDir, cache in CacheDir.
+// Local is the on-disk state: profile in StateDir, cache in CacheDir.
 type Local struct {
-	ConfigDir string
-	CacheDir  string
-	Profiles  ProfileStore
-	Cache     *localstate.Cache
+	StateDir string
+	CacheDir string
+	Profiles ProfileStore
+	Cache    *localstate.Cache
 }
 
 // KeyStore persists the API token outside the repo and outside config files.

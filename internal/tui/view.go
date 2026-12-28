@@ -411,7 +411,7 @@ func (m *Model) uplinkView(h int) string {
 		sMuted.Render("API token   ") + tokenLine,
 		sMuted.Render("Vault       ") + sText.Render("Secret Service keyring · service \"bobctl\""),
 		sMuted.Render("Account     ") + m.accountLine(),
-		sMuted.Render("Config      ") + sText.Render(m.local.ConfigDir),
+		sMuted.Render("State       ") + sText.Render(m.local.StateDir),
 		sMuted.Render("Cache       ") + sText.Render(m.local.CacheDir) + sMuted.Render(m.cacheLine()),
 		sMuted.Render("Endpoint    ") + sText.Render("https://api.replicant.space/v1"),
 		sMuted.Render("Data source ") + sWarn.Render(strings.ToUpper(s.Source)) + sMuted.Render("  · live data arrives with bobd"),

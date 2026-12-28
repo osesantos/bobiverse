@@ -74,10 +74,10 @@ bobctl follows the XDG base directories.
 
 | Path | What |
 |---|---|
-| `~/.config/bobctl/profile.json` | Email, name, timezone, replicant code and name |
+| `~/.local/state/bobctl/profile.json` | Email, name, timezone, replicant code and name |
 | `~/.cache/bobctl/<key>.json` | Cached responses and state, each with `stored_at` and `expires_at` |
 
-`$XDG_CONFIG_HOME` and `$XDG_CACHE_HOME` are honoured. Deleting the cache folder is always safe.
+`$XDG_STATE_HOME` and `$XDG_CACHE_HOME` are honoured. There is no config file yet. Deleting the cache folder is always safe.
 
 - 🔐 The API token is **never** written here. It stays in the keyring.
 - 📝 Files are written atomically and are readable only by you (`0600`, folder `0700`).
@@ -104,7 +104,7 @@ Live data will come from `bobd` (see the milestone 1 plan).
 | `internal/game` | Read-only fleet model the clients render |
 | `internal/mock` | Deterministic simulated universe |
 | `internal/replicant` | Replicant Space API client (account calls for now) |
-| `internal/localstate` | Profile (`~/.config/bobctl`) and response cache (`~/.cache/bobctl`) |
+| `internal/localstate` | Profile (`~/.local/state/bobctl`) and response cache (`~/.cache/bobctl`) |
 | `internal/secret` | API token in the OS keyring |
 | `internal/tui` | Bubble Tea v2 views and the Omarchy-aware theme |
 | `assets/` | Icon and desktop entry used by `make install` |

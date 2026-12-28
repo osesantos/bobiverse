@@ -8,13 +8,23 @@ import (
 )
 
 func TestDirsHonourXDG(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-config")
+	t.Setenv("XDG_STATE_HOME", "/tmp/xdg-state")
 	t.Setenv("XDG_CACHE_HOME", "/tmp/xdg-cache")
-	if d, _ := ConfigDir(); d != "/tmp/xdg-config/bobctl" {
-		t.Fatalf("ConfigDir = %q", d)
+	if d, _ := StateDir(); d != "/tmp/xdg-state/bobctl" {
+		t.Fatalf("StateDir = %q", d)
 	}
 	if d, _ := CacheDir(); d != "/tmp/xdg-cache/bobctl" {
 		t.Fatalf("CacheDir = %q", d)
+	}
+}
+
+func TestStateDirDefaultsToLocalState(t *testing.T) {
+	t.Setenv("HOME", "/tmp/home-test")
+	for _, v := range []string{"", "relative/path"} {
+		t.Setenv("XDG_STATE_HOME", v)
+		if d, _ := StateDir(); d != "/tmp/home-test/.local/state/bobctl" {
+			t.Fatalf("XDG_STATE_HOME=%q: StateDir = %q", v, d)
+		}
 	}
 }
 

@@ -81,7 +81,7 @@ var t0 = time.Date(2026, 12, 28, 22, 0, 0, 0, time.UTC)
 
 func testLocal(dir string) Local {
 	cache := filepath.Join(dir, "cache")
-	return Local{ConfigDir: dir, CacheDir: cache, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(cache, func() time.Time { return t0 })}
+	return Local{StateDir: dir, CacheDir: cache, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(cache, func() time.Time { return t0 })}
 }
 
 func newModel(t *testing.T, keys *memKeys) *Model {

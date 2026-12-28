@@ -22,7 +22,7 @@ func (keyring) Save(t string) error   { return secret.Save(t) }
 func (keyring) Delete() error         { return secret.Delete() }
 
 func main() {
-	cfg, err := localstate.ConfigDir()
+	state, err := localstate.StateDir()
 	if err != nil {
 		fail(err)
 	}
@@ -30,7 +30,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	local := tui.Local{ConfigDir: cfg, CacheDir: cache, Profiles: localstate.Profiles{Dir: cfg}, Cache: localstate.NewCache(cache, time.Now)}
+	local := tui.Local{StateDir: state, CacheDir: cache, Profiles: localstate.Profiles{Dir: state}, Cache: localstate.NewCache(cache, time.Now)}
 	feed := mock.New(uint64(time.Now().UnixNano()), time.Now())
 	if _, err := tea.NewProgram(tui.New(feed, keyring{}, replicant.New(), local, time.Now, tui.OmarchyDir())).Run(); err != nil {
 		fail(err)

@@ -1,4 +1,4 @@
-// Package localstate keeps non-secret client state on disk: the profile in the XDG config dir
+// Package localstate keeps non-secret client state on disk: the profile in the XDG state dir
 // and the response cache in the XDG cache dir. The API token never lands here; it lives in the OS keyring.
 package localstate
 
@@ -12,13 +12,16 @@ import (
 
 const app = "bobctl"
 
-// ConfigDir is $XDG_CONFIG_HOME/bobctl, usually ~/.config/bobctl.
-func ConfigDir() (string, error) {
-	base, err := os.UserConfigDir()
+// StateDir is $XDG_STATE_HOME/bobctl, usually ~/.local/state/bobctl.
+func StateDir() (string, error) {
+	if base := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(base) {
+		return filepath.Join(base, app), nil
+	}
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, app), nil
+	return filepath.Join(home, ".local", "state", app), nil
 }
 
 // CacheDir is $XDG_CACHE_HOME/bobctl, usually ~/.cache/bobctl.
