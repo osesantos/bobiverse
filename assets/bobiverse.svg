@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="space" cx="50%" cy="40%" r="75%">
+      <stop offset="0" stop-color="#2a2522"/>
+      <stop offset="1" stop-color="#121212"/>
+    </radialGradient>
+    <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e3c48a"/>
+      <stop offset="1" stop-color="#b8894a"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#space)"/>
+  <g fill="#d4be98">
+    <circle cx="52" cy="60" r="2.5"/><circle cx="200" cy="48" r="2"/><circle cx="214" cy="170" r="2.5"/>
+    <circle cx="40" cy="186" r="2"/><circle cx="96" cy="36" r="1.5"/><circle cx="176" cy="214" r="1.5"/>
+  </g>
+  <polygon points="128,30 213,79 213,177 128,226 43,177 43,79" fill="none" stroke="#caa264" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M128 68 L164 168 L128 150 L92 168 Z" fill="url(#hull)" stroke="#1d2021" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="128" cy="116" r="11" fill="#7daea3" stroke="#1d2021" stroke-width="3"/>
+  <path d="M112 166 L128 196 L144 166 Z" fill="#e78a4e"/>
+</svg>

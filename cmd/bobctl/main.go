@@ -21,7 +21,7 @@ func (keyring) Delete() error         { return secret.Delete() }
 
 func main() {
 	feed := mock.New(uint64(time.Now().UnixNano()), time.Now())
-	if _, err := tea.NewProgram(tui.New(feed, keyring{}, time.Now)).Run(); err != nil {
+	if _, err := tea.NewProgram(tui.New(feed, keyring{}, time.Now, tui.OmarchyDir())).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "bobctl:", err)
 		os.Exit(1)
 	}

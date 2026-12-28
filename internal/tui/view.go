@@ -69,12 +69,12 @@ func (m *Model) titlebar() string {
 	if !s.Connected {
 		link = sBad.Render("○ NO LINK")
 	} else if !m.blink() {
-		link = fg(cAqua).Render("◎ LINK")
+		link = sAqua.Render("◎ LINK")
 	}
 	source := sMuted.Render(" " + strings.ToUpper(s.Source))
 	budget := fmt.Sprintf("  API %s %d/%d", gauge(1-float64(s.RateUsed)/float64(max(s.RateLimit, 1)), 6), s.RateUsed, s.RateLimit)
 	cache := fmt.Sprintf("  CACHE %s", levelStyle(s.HitRatio()).Render(pct(s.HitRatio())))
-	right := lipgloss.NewStyle().Background(cPanel).Render(link+source+sText.Render(budget+cache)) + sBar.Render(" ")
+	right := sPanelBg.Render(link+source+sText.Render(budget+cache)) + sBar.Render(" ")
 	if a := m.alerts(); len(a) > 0 && m.blink() {
 		right = sAlert.Render(fmt.Sprintf("⚠ %d ALERT", len(a))) + right
 	}
@@ -187,7 +187,7 @@ func (m *Model) vessel(w int) string {
 		p := t.Progress(m.now)
 		lines = append(lines,
 			sMuted.Render("Task     ")+" "+sText.Render(t.Label),
-			"          "+progress(p, barW, cPrimary)+" "+pct(p),
+			"          "+progress(p, barW, pal.Primary)+" "+pct(p),
 			"          "+sPrimary.Render("T-"+eta(t.EndsAt.Sub(m.now))),
 			"")
 	}
@@ -207,7 +207,7 @@ func (m *Model) cargo(w int) string {
 	var rows []string
 	for _, res := range game.Resources {
 		v := m.snap.Inventory[res]
-		rows = append(rows, fmt.Sprintf("%-10s %s %5d", res, progress(float64(v)/float64(peak), barW, cAqua), v))
+		rows = append(rows, fmt.Sprintf("%-10s %s %5d", res, progress(float64(v)/float64(peak), barW, pal.Aqua), v))
 	}
 	return strings.Join(rows, "\n")
 }
@@ -260,7 +260,7 @@ func (m *Model) fleetView(h int) string {
 	for i, r := range m.snap.Replicants {
 		task := sMuted.Render("—")
 		if r.Task != nil {
-			task = progress(r.Task.Progress(m.now), 10, cPrimary) + " T-" + eta(r.Task.EndsAt.Sub(m.now))
+			task = progress(r.Task.Progress(m.now), 10, pal.Primary) + " T-" + eta(r.Task.EndsAt.Sub(m.now))
 		}
 		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gauge(r.Hull, 8), gauge(r.Energy, 8), task)
 		if i == m.sel {
@@ -336,7 +336,7 @@ func (m *Model) starfield(w, h int, target string) string {
 		case s.Visited:
 			glyph = sPrimary.Render("◉")
 		case s.Explored:
-			glyph = fg(cAqua).Render("✦")
+			glyph = sAqua.Render("✦")
 		case (m.frame/3+i)%7 == 0:
 			glyph = sText.Render("✧")
 		}

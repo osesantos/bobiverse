@@ -2,6 +2,10 @@ package tui
 
 import (
 	"errors"
+	"fmt"
+	"image/color"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +30,7 @@ func (k *memKeys) Delete() error       { k.token = ""; return nil }
 var t0 = time.Date(2026, 12, 28, 22, 0, 0, 0, time.UTC)
 
 func newModel(keys *memKeys) *Model {
-	m := New(mock.New(1, t0), keys, func() time.Time { return t0 })
+	m := New(mock.New(1, t0), keys, func() time.Time { return t0 }, "")
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	return m
 }
@@ -118,4 +122,70 @@ func TestTooSmall(t *testing.T) {
 	if !strings.Contains(screen(m), "too small") {
 		t.Fatal("expected too-small notice")
 	}
+}
+
+func omarchyFixture(t *testing.T, colors string) string {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "theme"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "theme", "colors.toml"), []byte(colors), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func hexOf(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
+}
+
+func TestOmarchyPaletteMapsColors(t *testing.T) {
+	dir := omarchyFixture(t, `accent = "#ff9f0a"
+background = "#1c1c1e"
+foreground = "#f5f5f7"
+red = "#ff5f4a"
+`)
+	p := ResolvePalette(dir)
+	for name, got := range map[string]color.Color{"#ff9f0a": p.Primary, "#f5f5f7": p.Fg, "#ff5f4a": p.Red} {
+		if hexOf(got) != name {
+			t.Errorf("want %s, got %s", name, hexOf(got))
+		}
+	}
+	if hexOf(p.Green) != "#ff9f0a" {
+		t.Error("a missing colour should fall back to accent")
+	}
+}
+
+func TestOmarchyPaletteFallsBackToGruvbox(t *testing.T) {
+	if hexOf(ResolvePalette(t.TempDir()).Primary) != hexOf(Gruvbox.Primary) {
+		t.Error("no colors.toml should give gruvbox")
+	}
+	bad := omarchyFixture(t, `accent = "orange"
+background = "#000000"
+foreground = "#ffffff"
+`)
+	if hexOf(ResolvePalette(bad).Primary) != hexOf(Gruvbox.Primary) {
+		t.Error("an invalid accent should give gruvbox")
+	}
+}
+
+func TestThemeSwitchRepaints(t *testing.T) {
+	dir := omarchyFixture(t, `accent = "#111111"
+background = "#000000"
+foreground = "#ffffff"
+`)
+	m := New(mock.New(1, t0), &memKeys{}, func() time.Time { return t0 }, dir)
+	if hexOf(pal.Primary) != "#111111" {
+		t.Fatal("startup palette not taken from Omarchy")
+	}
+	_ = os.WriteFile(filepath.Join(dir, "theme", "colors.toml"), []byte(`accent = "#222222"
+background = "#000000"
+foreground = "#ffffff"
+`), 0o644)
+	m.Update(themeMsg{})
+	if hexOf(pal.Primary) != "#222222" {
+		t.Fatal("theme switch did not repaint")
+	}
+	usePalette(Gruvbox)
 }

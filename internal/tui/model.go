@@ -50,6 +50,9 @@ type Model struct {
 	keys  KeyStore
 	clock func() time.Time
 
+	themeDir string
+	themes   <-chan struct{}
+
 	snap  game.Snapshot
 	now   time.Time
 	frame int
@@ -70,13 +73,15 @@ type Model struct {
 	statusUntil   time.Time
 }
 
-func New(feed Feed, keys KeyStore, clock func() time.Time) *Model {
+// New builds the model; themeDir is the Omarchy state dir, or "" to keep the built-in palette.
+func New(feed Feed, keys KeyStore, clock func() time.Time, themeDir string) *Model {
+	usePalette(ResolvePalette(themeDir))
 	in := textinput.New()
 	in.Placeholder = "paste your Replicant Space API token"
 	in.EchoMode = textinput.EchoPassword
 	in.EchoCharacter = '•'
 	in.CharLimit = 256
-	m := &Model{feed: feed, keys: keys, clock: clock, input: in}
+	m := &Model{feed: feed, keys: keys, clock: clock, input: in, themeDir: themeDir}
 	m.now = clock()
 	m.snap = feed.Snapshot(m.now)
 	m.loadToken()
@@ -95,12 +100,18 @@ func tick() tea.Cmd {
 	return tea.Tick(tickEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-func (m *Model) Init() tea.Cmd { return tick() }
+func (m *Model) Init() tea.Cmd {
+	m.themes = watchTheme(m.themeDir)
+	return tea.Batch(tick(), waitTheme(m.themes))
+}
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+	case themeMsg:
+		usePalette(ResolvePalette(m.themeDir))
+		return m, waitTheme(m.themes)
 	case tickMsg:
 		m.now = m.clock()
 		m.frame++

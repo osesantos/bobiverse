@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Bobiverse
+GenericName=Space Fleet Command Center
+Comment=Command your Replicant Space fleet
+Exec=xdg-terminal-exec --app-id=TUI.tile -e @BIN@/bobctl
+Icon=bobiverse
+Categories=Game;StrategyGame;
+Keywords=bob;replicant;space;fleet;
+Terminal=false
+StartupNotify=true

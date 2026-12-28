@@ -10,41 +10,53 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Gruvbox-material dark, matching kb and Skipper; primary is the dimmed yellow from that learning.
-var (
-	cBg      = lipgloss.Color("#1D2021")
-	cPanel   = lipgloss.Color("#32302F")
-	cBorder  = lipgloss.Color("#5A524C")
-	cFg      = lipgloss.Color("#D4BE98")
-	cMuted   = lipgloss.Color("#928374")
-	cPrimary = lipgloss.Color("#CAA264")
-	cGreen   = lipgloss.Color("#A9B665")
-	cAqua    = lipgloss.Color("#89B482")
-	cBlue    = lipgloss.Color("#7DAEA3")
-	cOrange  = lipgloss.Color("#E78A4E")
-	cRed     = lipgloss.Color("#EA6962")
-	cPurple  = lipgloss.Color("#D3869B")
-)
+// Palette is the handful of colours the HUD is drawn with.
+type Palette struct {
+	Bg, Panel, Border, Fg, Muted, Primary, Green, Aqua, Blue, Orange, Red, Purple color.Color
+}
+
+// Gruvbox is the fallback, matching kb and Skipper; primary is the dimmed yellow from that learning.
+var Gruvbox = Palette{
+	Bg:      lipgloss.Color("#1D2021"),
+	Panel:   lipgloss.Color("#32302F"),
+	Border:  lipgloss.Color("#5A524C"),
+	Fg:      lipgloss.Color("#D4BE98"),
+	Muted:   lipgloss.Color("#928374"),
+	Primary: lipgloss.Color("#CAA264"),
+	Green:   lipgloss.Color("#A9B665"),
+	Aqua:    lipgloss.Color("#89B482"),
+	Blue:    lipgloss.Color("#7DAEA3"),
+	Orange:  lipgloss.Color("#E78A4E"),
+	Red:     lipgloss.Color("#EA6962"),
+	Purple:  lipgloss.Color("#D3869B"),
+}
 
 func fg(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 
+// Styles are package state rebuilt by usePalette; Bubble Tea calls Update and View on one goroutine.
 var (
-	sText    = fg(cFg)
-	sMuted   = fg(cMuted)
-	sBold    = fg(cFg).Bold(true)
-	sPrimary = fg(cPrimary).Bold(true)
-	sGood    = fg(cGreen)
-	sWarn    = fg(cOrange)
-	sBad     = fg(cRed).Bold(true)
-	sInfo    = fg(cBlue)
-	sSel     = lipgloss.NewStyle().Background(cPanel).Foreground(cPrimary).Bold(true)
-	sBrand   = lipgloss.NewStyle().Background(cPrimary).Foreground(cBg).Bold(true).Padding(0, 1)
-	sBar     = lipgloss.NewStyle().Background(cPanel).Foreground(cFg)
-	sTabOn   = lipgloss.NewStyle().Background(cPrimary).Foreground(cBg).Bold(true).Padding(0, 1)
-	sTabOff  = lipgloss.NewStyle().Foreground(cMuted).Padding(0, 1)
-	sKey     = lipgloss.NewStyle().Background(cBorder).Foreground(cFg).Bold(true).Padding(0, 1)
-	sAlert   = lipgloss.NewStyle().Background(cRed).Foreground(cBg).Bold(true).Padding(0, 1)
+	pal                                                Palette
+	sText, sMuted, sBold, sPrimary, sGood, sWarn, sBad lipgloss.Style
+	sInfo, sAqua, sPurple, sSel, sBrand, sBar, sTabOn  lipgloss.Style
+	sTabOff, sKey, sAlert, sBorder, sPanelBg           lipgloss.Style
 )
+
+func init() { usePalette(Gruvbox) }
+
+func usePalette(p Palette) {
+	pal = p
+	sText, sMuted, sBold, sPrimary = fg(p.Fg), fg(p.Muted), fg(p.Fg).Bold(true), fg(p.Primary).Bold(true)
+	sGood, sWarn, sBad, sInfo = fg(p.Green), fg(p.Orange), fg(p.Red).Bold(true), fg(p.Blue)
+	sAqua, sPurple, sBorder = fg(p.Aqua), fg(p.Purple), fg(p.Border)
+	sSel = lipgloss.NewStyle().Background(p.Panel).Foreground(p.Primary).Bold(true)
+	sBrand = lipgloss.NewStyle().Background(p.Primary).Foreground(p.Bg).Bold(true).Padding(0, 1)
+	sBar = lipgloss.NewStyle().Background(p.Panel).Foreground(p.Fg)
+	sPanelBg = lipgloss.NewStyle().Background(p.Panel)
+	sTabOn = lipgloss.NewStyle().Background(p.Primary).Foreground(p.Bg).Bold(true).Padding(0, 1)
+	sTabOff = lipgloss.NewStyle().Foreground(p.Muted).Padding(0, 1)
+	sKey = lipgloss.NewStyle().Background(p.Border).Foreground(p.Fg).Bold(true).Padding(0, 1)
+	sAlert = lipgloss.NewStyle().Background(p.Red).Foreground(p.Bg).Bold(true).Padding(0, 1)
+}
 
 // fit clips or pads body to exactly w columns by h rows.
 func fit(body string, w, h int) []string {
@@ -65,9 +77,9 @@ func panel(title, body string, w, h int, focused bool) string {
 	if w < 6 || h < 3 {
 		return ""
 	}
-	b := fg(cBorder)
+	b := sBorder
 	if focused {
-		b = fg(cPrimary)
+		b = fg(pal.Primary)
 	}
 	t := " " + ansi.Truncate(title, w-6, "…") + " "
 	top := b.Render("╭─") + sPrimary.Render(t) + b.Render(strings.Repeat("─", max(w-3-lipgloss.Width(t), 0))+"╮")
@@ -135,9 +147,9 @@ func categoryStyle(cat string) lipgloss.Style {
 	case "print", "experience", "blueprint":
 		return sPrimary
 	case "multiplayer", "message", "bobnet":
-		return fg(cPurple)
+		return sPurple
 	case "scan", "search", "prospect":
-		return fg(cAqua)
+		return sAqua
 	}
 	return sMuted
 }
@@ -151,7 +163,7 @@ func activityGlyph(a string) string {
 	case "printing":
 		return sPrimary.Render("⚙")
 	case "scanning":
-		return fg(cAqua).Render("◎")
+		return sAqua.Render("◎")
 	}
 	return sMuted.Render("·")
 }
