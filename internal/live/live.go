@@ -57,11 +57,12 @@ type Feed struct {
 	once   sync.Once
 	cancel context.CancelFunc
 	done   chan struct{}
+	poke   chan struct{}
 }
 
 // New returns a feed that starts fetching on the first Snapshot call.
 func New(api Getter, token string, cache *localstate.Cache, clock func() time.Time) *Feed {
-	f := &Feed{api: api, token: token, cache: cache, clock: clock, done: make(chan struct{})}
+	f := &Feed{api: api, token: token, cache: cache, clock: clock, done: make(chan struct{}), poke: make(chan struct{}, 1)}
 	f.snap.Sync = game.Sync{Source: "local", RateLimit: replicant.ReadLimit}
 	return f
 }
@@ -97,9 +98,21 @@ func (f *Feed) start() {
 			case <-ctx.Done():
 				return
 			case <-time.After(refreshEvery):
+			case <-f.poke:
 			}
 		}
 	}()
+}
+
+// Invalidate drops cache keys a command changed and wakes the loop, so only those are fetched again now.
+func (f *Feed) Invalidate(keys ...string) {
+	for _, k := range keys {
+		_ = f.cache.Delete(k)
+	}
+	select {
+	case f.poke <- struct{}{}:
+	default:
+	}
 }
 
 // Refresh builds one snapshot; it is exported so tests can drive it without the background loop.
@@ -204,6 +217,7 @@ type deviceResp struct {
 		Replicant string   `json:"replicant_code"`
 		Location  string   `json:"location"`
 		Capacity  *float64 `json:"operational_capacity"`
+		Commands  []string `json:"available_commands"`
 		Travel    *timed   `json:"travel"`
 		Mining    *timed   `json:"mining"`
 		Printing  *timed   `json:"printing"`
@@ -273,7 +287,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 		if d.Capacity != nil {
 			capacity[d.Code] = normalise(*d.Capacity)
 		}
-		dev := game.Device{Code: d.Code, Type: d.Type, Location: d.Location, Activity: game.Idle}
+		dev := game.Device{Code: d.Code, Type: d.Type, Location: d.Location, Activity: game.Idle, Commands: d.Commands}
 		switch {
 		case d.Mining != nil:
 			dev.Activity, dev.Resource = game.Mining, d.Mining.Resource
@@ -306,7 +320,10 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 			rep.Activity = game.Mining
 		}
 		for _, d := range byReplicant[mr.Code] {
-			if d.Code != r.HostedCode {
+			if d.Code == r.HostedCode {
+				d.Host = true
+				rep.Devices = append([]game.Device{d}, rep.Devices...)
+			} else {
 				rep.Devices = append(rep.Devices, d)
 			}
 		}

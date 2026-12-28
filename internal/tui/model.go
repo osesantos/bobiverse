@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/osesantos/bobiverse/internal/commands"
 	"github.com/osesantos/bobiverse/internal/game"
 	"github.com/osesantos/bobiverse/internal/localstate"
 )
@@ -105,6 +106,9 @@ type Model struct {
 	confirmDelete  bool
 	acct           *accountForm
 	msg            *messageView
+	cmdp           *cmdPopup
+	fleetDev       bool
+	devSel         int
 	readIDs        []string
 	read           map[string]bool
 	pendingRead    []int64
@@ -198,6 +202,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		m.snap = m.feed.Snapshot(m.now)
 		return m, tick()
+	case cmdPreviewMsg, cmdSentMsg:
+		m.commandResult(msg)
 	case flushReadsMsg:
 		return m, m.flushReads()
 	case markedReadMsg:
@@ -212,6 +218,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if m.acct != nil {
 			return m, m.updateAccount(msg)
+		}
+		if m.cmdp != nil {
+			return m, m.updateCommand(msg)
 		}
 		if m.msg != nil {
 			switch k := msg.String(); k {
@@ -239,15 +248,31 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 		}
 		return nil
 	}
+	if m.tab == tabFleet {
+		switch k {
+		case "enter":
+			if _, ok := m.selected(); ok && !m.fleetDev {
+				m.fleetDev, m.devSel = true, 0
+			}
+			return nil
+		case "esc":
+			m.fleetDev = false
+			return nil
+		case "a":
+			m.openCommands()
+			return nil
+		}
+	}
 	switch k {
 	case "q", "ctrl+c":
 		return tea.Quit
 	case "tab", "l", "right":
-		m.tab = (m.tab + 1) % tabCount
+		m.tab, m.fleetDev = (m.tab+1)%tabCount, false
 	case "shift+tab", "h", "left":
-		m.tab = (m.tab + tabCount - 1) % tabCount
+		m.tab, m.fleetDev = (m.tab+tabCount-1)%tabCount, false
 	case "1", "2", "3", "4", "5":
 		m.tab = tab(k[0] - '1')
+		m.fleetDev = false
 	case "j", "down":
 		m.move(1)
 	case "k", "up":
@@ -284,7 +309,13 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 
 func (m *Model) move(d int) {
 	switch m.tab {
-	case tabBridge, tabFleet:
+	case tabFleet:
+		if r, ok := m.selected(); ok && m.fleetDev {
+			m.devSel = clamp(m.devSel+d, len(r.Devices))
+			return
+		}
+		m.sel, m.devSel = clamp(m.sel+d, len(m.snap.Replicants)), 0
+	case tabBridge:
 		m.sel = clamp(m.sel+d, len(m.snap.Replicants))
 	case tabStarmap:
 		m.starSel = clamp(m.starSel+d, len(visitedStars(m.snap)))
@@ -299,6 +330,15 @@ func clamp(i, n int) int { return min(max(i, 0), max(n-1, 0)) }
 func (m *Model) paste(msg tea.PasteMsg) tea.Cmd {
 	var cmd tea.Cmd
 	switch {
+	case m.cmdp != nil:
+		p := m.cmdp
+		switch {
+		case p.busy:
+		case p.stage == stageForm && p.cmd.Args[p.focus].Kind == commands.Text:
+			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
+		case p.stage == stageReview && p.cmd.Tier == commands.Irreversible:
+			p.confirm, cmd = p.confirm.Update(msg)
+		}
 	case m.acct != nil:
 		f := m.acct
 		if i := f.focus - f.fieldOffset(); !f.busy && i >= 0 {

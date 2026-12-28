@@ -86,6 +86,22 @@ bobctl follows the XDG base directories.
 - ⏳ Expired entries still load, so the TUI can show the last known value while it refreshes.
 - 🔁 A pending register or rotate request is cached for an hour, so bobctl reopens straight at the verify step after a restart.
 
+## Fleet commands
+
+On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back. `a` opens the command menu for whatever is selected.
+
+| Selection | Commands (first slice) |
+|---|---|
+| Replicant | `travel` (costly, dry run first), `scan`, `print` (costly) |
+| Device | `deploy`, `stow`, `recall`, `start_mining`, `retarget`, `deactivate`, offered only when the device's `available_commands` includes them |
+
+- 🧭 The host vessel is listed first among the devices (`⬢ host`).
+- 🔎 Type to filter the menu. Resources are picked from the API's list; other values are typed.
+- 🛡️ Every command shows its exact request before sending. Costly commands preview first where the API supports `dry_run`. Irreversible commands (none yet) need the target code typed.
+- 🔂 Commands are sent once and never retried. Afterwards only the affected cache entries are refetched.
+- 🚫 Commands need LOCAL mode and a token. In BOBD mode, bobd will own writes.
+- 🤖 The catalogue lives in `internal/commands` as plain data, ready to become an agent tool list.
+
 ## Reading messages
 
 On COMMS, `enter` opens the selected event in a scrollable popup and marks it read with ✓.
@@ -133,6 +149,7 @@ How LOCAL treats the API:
 |---|---|
 | `cmd/bobctl` | Entry point |
 | `internal/game` | Read-only fleet model the clients render |
+| `internal/commands` | Command catalogue: scope, args, risk tier, request |
 | `internal/live` | LOCAL feed (API → cache → snapshot) and BOBD feed |
 | `internal/mock` | Deterministic simulated universe |
 | `internal/replicant` | Replicant Space API client |

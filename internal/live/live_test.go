@@ -24,7 +24,7 @@ var fixtures = map[string]string{
 		"travel":{"destination":"SOL-BELT-1","departed_at":"2026-12-28T12:00:00+00:00","arrives_at":"2026-12-28T12:01:00+00:00"}}`,
 	"/v1/devices": `{"devices":[
 		{"device_code":"F54FA154","device_type":"heaven_vessel","replicant_code":"57F0F6C8","location":"SOL-OORT","operational_capacity":80},
-		{"device_code":"A1B2C3D4","device_type":"mining_drone","replicant_code":"57F0F6C8","location":"SOL-BELT-1","mining":{"resource_type":"carbon"}}]}`,
+		{"device_code":"A1B2C3D4","device_type":"mining_drone","replicant_code":"57F0F6C8","location":"SOL-BELT-1","mining":{"resource_type":"carbon"},"available_commands":["retarget","deactivate"]}]}`,
 	"/v1/inventory": `{"locations":[{"location":"SOL-BELT-1","items":[{"resource_type":"carbon","quantity":25},{"resource_type":"structural","quantity":100}]},
 		{"location":"SOL-4","items":[{"resource_type":"carbon","quantity":5}]}]}`,
 	"/v1/events": `{"events":[
@@ -88,8 +88,11 @@ func TestMapsAPIIntoSnapshot(t *testing.T) {
 	if r.Task == nil || r.Task.Progress(now) != 0.5 {
 		t.Fatalf("travel task = %+v", r.Task)
 	}
-	if len(r.Devices) != 1 || r.Devices[0].Activity != game.Mining || r.Devices[0].Resource != "carbon" {
-		t.Fatalf("devices should exclude the hosting vessel: %+v", r.Devices)
+	if len(r.Devices) != 2 || !r.Devices[0].Host || r.Devices[0].Code != "F54FA154" || r.Devices[1].Activity != game.Mining || r.Devices[1].Resource != "carbon" {
+		t.Fatalf("the host vessel should come first, then the drones: %+v", r.Devices)
+	}
+	if !slices.Equal(r.Devices[1].Commands, []string{"retarget", "deactivate"}) || r.Devices[0].Commands != nil {
+		t.Fatalf("available_commands should map through, nil when absent: %+v", r.Devices)
 	}
 	if s.Inventory["carbon"] != 30 || s.Inventory["structural"] != 100 {
 		t.Fatalf("inventory = %v", s.Inventory)
@@ -262,5 +265,23 @@ func TestNestedPayloadStaysJSON(t *testing.T) {
 	}
 	if d := detail(p); !strings.Contains(d, `"legs": [`) || strings.Contains(d, "destination") {
 		t.Fatalf("only nested values belong in the JSON block:\n%s", d)
+	}
+}
+
+func TestInvalidateRefetchesOnlyThoseKeys(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	api := newFakeAPI(t)
+	f := newFeed(t, api, &now)
+	f.Refresh(context.Background())
+	before := api.calls.Load()
+	f.Invalidate("devices", "events")
+	f.Refresh(context.Background())
+	if got := api.calls.Load() - before; got != 2 {
+		t.Fatalf("invalidating 2 keys should cost 2 calls, got %d", got)
+	}
+	select {
+	case <-f.poke:
+	default:
+		t.Fatal("Invalidate should wake the refresh loop")
 	}
 }

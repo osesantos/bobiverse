@@ -12,6 +12,11 @@ import (
 
 const maxEvents = 200
 
+var (
+	miningCmds = []string{"retarget", "deactivate", "stow", "recall"}
+	idleCmds   = []string{"start_mining", "stow", "recall", "travel"}
+)
+
 // Feed owns a simulated universe and advances it on every Snapshot call.
 type Feed struct {
 	rng    *rand.Rand
@@ -28,9 +33,10 @@ func New(seed uint64, now time.Time) *Feed {
 		Replicants: []game.Replicant{
 			{Code: "57F0F6C8", Name: "Bob-1", Star: "SOL", Location: "SOL-BELT-1", Activity: game.Mining, Hull: 0.92, Energy: 0.71,
 				Devices: []game.Device{
-					{Code: "A1B2C3D4", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "carbon"},
-					{Code: "A473F411", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "structural"},
-					{Code: "B0C1E5A2", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Idle},
+					{Code: "F54FA154", Type: "heaven_vessel", Location: "SOL-BELT-1", Activity: game.Idle, Host: true, Commands: []string{"travel", "deactivate"}},
+					{Code: "A1B2C3D4", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "carbon", Commands: miningCmds},
+					{Code: "A473F411", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "structural", Commands: miningCmds},
+					{Code: "B0C1E5A2", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Idle, Commands: idleCmds},
 				}},
 			{Code: "C2AF4A82", Name: "Riker", Star: "EPSILON-ERIDANI", Location: "EPSILON-ERIDANI-OORT", Activity: game.Traveling, Hull: 0.64, Energy: 0.38,
 				Task: &game.Task{Label: "travel → EPSILON-ERIDANI-4", StartedAt: now.Add(-20 * time.Second), EndsAt: now.Add(70 * time.Second)}},

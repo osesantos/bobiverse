@@ -4,7 +4,7 @@ package game
 import "time"
 
 // Resource names come from the Replicant Space docs; the list is not yet complete.
-var Resources = []string{"structural", "conductive", "carbon", "silicates", "rares"}
+var Resources = []string{"structural", "conductive", "carbon", "silicates", "volatiles", "rares"}
 
 type Activity string
 
@@ -38,6 +38,8 @@ type Device struct {
 	Location string
 	Activity Activity
 	Resource string
+	Host     bool     // the vessel hosting the replicant
+	Commands []string // the server's available_commands; nil when unknown
 }
 
 // Unknown marks a gauge the data source cannot fill, such as energy from the live API.

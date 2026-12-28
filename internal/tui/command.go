@@ -1,0 +1,391 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/osesantos/bobiverse/internal/commands"
+	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/localstate"
+)
+
+type cmdStage int
+
+const (
+	stagePick cmdStage = iota
+	stageForm
+	stageReview
+	stageDone
+)
+
+// cmdPopup walks one command from choice to result: pick → form → review (preview, confirm) → done.
+type cmdPopup struct {
+	scope         commands.Scope
+	target, label string
+	replicantCode string
+	options       []commands.Command
+	filter        string
+	pick          int
+
+	cmd     commands.Command
+	inputs  []textinput.Model // one per arg; Resource args use choice instead
+	choice  []int
+	focus   int
+	stage   cmdStage
+	confirm textinput.Model // the typed target code, for irreversible commands
+
+	busy    bool
+	preview string
+	result  string
+	err     string
+}
+
+type cmdPreviewMsg struct {
+	out map[string]any
+	err error
+}
+
+type cmdSentMsg struct {
+	out map[string]any
+	err error
+}
+
+// Invalidator is implemented by feeds that cache API data, so a command can refresh just what it changed.
+type Invalidator interface{ Invalidate(keys ...string) }
+
+func (p *cmdPopup) visible() []commands.Command {
+	var out []commands.Command
+	for _, c := range p.options {
+		if strings.Contains(c.Name, p.filter) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// canCommand reports why commands are unavailable, or "" when they can be sent.
+func (m *Model) canCommand() string {
+	switch {
+	case m.cfg.Source != localstate.SourceLocal:
+		return "commands go through bobd in BOBD mode; switch to LOCAL on UPLINK"
+	case m.token == "":
+		return "add an API token on UPLINK to send commands"
+	}
+	return ""
+}
+
+func (m *Model) selectedDevice() (game.Device, bool) {
+	r, ok := m.selected()
+	if !ok || len(r.Devices) == 0 {
+		return game.Device{}, false
+	}
+	return r.Devices[clamp(m.devSel, len(r.Devices))], true
+}
+
+// openCommands opens the menu for whatever is selected on FLEET: the replicant, or a device after drilling down.
+func (m *Model) openCommands() {
+	if why := m.canCommand(); why != "" {
+		m.flash(fmt.Errorf("%s", why), "")
+		return
+	}
+	r, ok := m.selected()
+	if !ok {
+		return
+	}
+	p := &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code, replicantCode: r.Code, options: commands.For(commands.Replicant, nil)}
+	if m.fleetDev {
+		d, ok := m.selectedDevice()
+		if !ok {
+			return
+		}
+		p.scope, p.target, p.label = commands.Device, d.Code, d.Type+" "+d.Code
+		p.options = commands.For(commands.Device, d.Commands)
+	}
+	m.cmdp = p
+}
+
+func (p *cmdPopup) choose(c commands.Command) tea.Cmd {
+	p.cmd, p.stage, p.focus = c, stageForm, 0
+	p.inputs, p.choice = make([]textinput.Model, len(c.Args)), make([]int, len(c.Args))
+	for i, a := range c.Args {
+		in := textinput.New()
+		in.Placeholder = a.Hint
+		in.SetWidth(40)
+		p.inputs[i] = in
+	}
+	if len(c.Args) == 0 {
+		p.stage = stageReview
+		return nil
+	}
+	return p.focusArg()
+}
+
+func (p *cmdPopup) focusArg() tea.Cmd {
+	var cmd tea.Cmd
+	for i := range p.inputs {
+		if i == p.focus && p.cmd.Args[i].Kind == commands.Text {
+			cmd = p.inputs[i].Focus()
+		} else {
+			p.inputs[i].Blur()
+		}
+	}
+	return cmd
+}
+
+func (p *cmdPopup) args() map[string]string {
+	out := map[string]string{}
+	for i, a := range p.cmd.Args {
+		if a.Kind == commands.Resource {
+			out[a.Name] = commands.Resources[p.choice[i]]
+		} else {
+			out[a.Name] = p.inputs[i].Value()
+		}
+	}
+	return out
+}
+
+func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
+	p, k := m.cmdp, msg.String()
+	if k == "esc" || (p.stage == stageDone && k == "enter") {
+		m.cmdp = nil
+		return nil
+	}
+	if p.busy {
+		return nil
+	}
+	switch p.stage {
+	case stagePick:
+		vis := p.visible()
+		switch k {
+		case "down", "ctrl+n":
+			p.pick = clamp(p.pick+1, len(vis))
+		case "up", "ctrl+p":
+			p.pick = clamp(p.pick-1, len(vis))
+		case "backspace":
+			p.filter = strings.TrimSuffix(p.filter, p.filter[max(len(p.filter)-1, 0):])
+			p.pick = 0
+		case "enter":
+			if len(vis) > 0 {
+				return p.choose(vis[clamp(p.pick, len(vis))])
+			}
+		default:
+			if len(k) == 1 && (k[0] == '_' || k[0] >= 'a' && k[0] <= 'z') {
+				p.filter += k
+				p.pick = 0
+			}
+		}
+	case stageForm:
+		arg := p.cmd.Args[p.focus]
+		switch {
+		case k == "tab" || k == "down":
+			p.focus = min(p.focus+1, len(p.inputs)-1)
+			return p.focusArg()
+		case k == "shift+tab" || k == "up":
+			p.focus = max(p.focus-1, 0)
+			return p.focusArg()
+		case arg.Kind == commands.Resource && (k == "left" || k == "h"):
+			p.choice[p.focus] = (p.choice[p.focus] + len(commands.Resources) - 1) % len(commands.Resources)
+		case arg.Kind == commands.Resource && (k == "right" || k == "l" || k == "space"):
+			p.choice[p.focus] = (p.choice[p.focus] + 1) % len(commands.Resources)
+		case k == "enter" && p.focus < len(p.inputs)-1:
+			p.focus++
+			return p.focusArg()
+		case k == "enter":
+			if _, err := p.cmd.Build(p.target, p.args()); err != nil {
+				p.err = err.Error()
+				return nil
+			}
+			p.err, p.stage = "", stageReview
+			return m.startReview()
+		case arg.Kind == commands.Text:
+			var cmd tea.Cmd
+			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
+			return cmd
+		}
+	case stageReview:
+		if p.cmd.Tier == commands.Irreversible {
+			if k == "enter" && strings.TrimSpace(p.confirm.Value()) == p.target {
+				return m.sendCommand()
+			}
+			var cmd tea.Cmd
+			p.confirm, cmd = p.confirm.Update(msg)
+			return cmd
+		}
+		if k == "y" {
+			return m.sendCommand()
+		}
+	}
+	return nil
+}
+
+// startReview runs the API's dry run for costly commands that support it, before asking to confirm.
+func (m *Model) startReview() tea.Cmd {
+	p := m.cmdp
+	if p.cmd.Tier == commands.Irreversible {
+		p.confirm = textinput.New()
+		p.confirm.Placeholder = p.target
+		return p.confirm.Focus()
+	}
+	req, ok, err := p.cmd.BuildPreview(p.target, p.args())
+	if !ok || err != nil {
+		return nil
+	}
+	p.busy = true
+	api, tok := m.api, m.token
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		var out map[string]any
+		err := api.Post(ctx, tok, req.Path, req.Body, &out)
+		return cmdPreviewMsg{out: out, err: err}
+	}
+}
+
+func (m *Model) sendCommand() tea.Cmd {
+	p := m.cmdp
+	req, err := p.cmd.Build(p.target, p.args())
+	if err != nil {
+		p.err = err.Error()
+		return nil
+	}
+	p.busy = true
+	api, tok := m.api, m.token
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		var out map[string]any
+		err := api.Post(ctx, tok, req.Path, req.Body, &out)
+		return cmdSentMsg{out: out, err: err}
+	}
+}
+
+func (m *Model) commandResult(msg tea.Msg) {
+	p := m.cmdp
+	if p == nil {
+		return
+	}
+	p.busy = false
+	switch msg := msg.(type) {
+	case cmdPreviewMsg:
+		if msg.err != nil {
+			p.err = "preview failed: " + msg.err.Error()
+			return
+		}
+		p.preview = pretty(msg.out)
+	case cmdSentMsg:
+		p.stage = stageDone
+		if msg.err != nil {
+			p.err = msg.err.Error()
+			return
+		}
+		p.result = pretty(msg.out)
+		if inv, ok := m.feed.(Invalidator); ok {
+			inv.Invalidate(p.cmd.Invalidates(p.replicantCode)...)
+		}
+		m.flash(nil, fmt.Sprintf("%s sent to %s", p.cmd.Name, p.label))
+	}
+}
+
+func pretty(v map[string]any) string {
+	if len(v) == 0 {
+		return "ok"
+	}
+	b, _ := json.MarshalIndent(v, "", "  ")
+	return string(b)
+}
+
+func tierStyle(t commands.Tier) lipgloss.Style {
+	switch t {
+	case commands.Costly:
+		return sWarn
+	case commands.Irreversible:
+		return sBad
+	}
+	return sGood
+}
+
+func (m *Model) commandOverlay(h int) string {
+	p := m.cmdp
+	w := min(m.w-8, 90)
+	textW := w - 4
+	lines := []string{sMuted.Render("Target  ") + sPrimary.Render(p.label), ""}
+	title := "COMMAND"
+	var hints string
+	switch p.stage {
+	case stagePick:
+		title = "COMMANDS"
+		lines = append(lines, sMuted.Render("Filter  ")+sText.Render(p.filter+"█"), "")
+		vis := p.visible()
+		if len(vis) == 0 {
+			lines = append(lines, sMuted.Render("no commands available for this selection"))
+		}
+		for i, c := range vis {
+			row := fmt.Sprintf("%-14s %s %s", c.Name, tierStyle(c.Tier).Render(fmt.Sprintf("%-8s", c.Tier)), sMuted.Render(c.Summary))
+			if i == clamp(p.pick, len(vis)) {
+				row = sSel.Render("▸ ") + row
+			} else {
+				row = "  " + row
+			}
+			lines = append(lines, row)
+		}
+		hints = "type to filter · ↑/↓ choose · enter select · esc close"
+	case stageForm:
+		lines = append(lines, sBold.Render(p.cmd.Name)+"  "+sMuted.Render(p.cmd.Summary), "")
+		for i, a := range p.cmd.Args {
+			label := sMuted.Render(fmt.Sprintf("%-16s", a.Name))
+			if i == p.focus {
+				label = sPrimary.Render(fmt.Sprintf("%-16s", a.Name))
+			}
+			value := p.inputs[i].View()
+			if a.Kind == commands.Resource {
+				value = sMuted.Render("◂ ") + sText.Render(commands.Resources[p.choice[i]]) + sMuted.Render(" ▸")
+			}
+			lines = append(lines, label+value)
+		}
+		hints = "tab next field · ←/→ choose · enter continue · esc close"
+	case stageReview:
+		req, _ := p.cmd.Build(p.target, p.args())
+		lines = append(lines,
+			sBold.Render(p.cmd.Name)+"  "+tierStyle(p.cmd.Tier).Render(p.cmd.Tier.String()),
+			"",
+			sMuted.Render("Request"),
+			sText.Render(ansi.Wrap(req.String(), textW, " ,")),
+		)
+		if p.preview != "" {
+			lines = append(lines, "", sMuted.Render("Dry run (nothing moved yet)"), sText.Render(ansi.Wrap(p.preview, textW, " ,")))
+		}
+		switch {
+		case p.busy:
+			lines = append(lines, "", sInfo.Render("◐ running the dry run…"))
+			hints = "esc close"
+		case p.cmd.Tier == commands.Irreversible:
+			lines = append(lines, "", sBad.Render("This cannot be undone. Type "+p.target+" to confirm:"), p.confirm.View())
+			hints = "enter send when the code matches · esc close"
+		default:
+			lines = append(lines, "", sPrimary.Render("Send it? ")+sMuted.Render("y to send"))
+			hints = "y send · esc cancel"
+		}
+	case stageDone:
+		if p.err == "" {
+			lines = append(lines, sGood.Render("✔ "+p.cmd.Name+" sent"), "", sText.Render(ansi.Wrap(p.result, textW, " ,")))
+		}
+		hints = "enter or esc close"
+	}
+	if p.busy && p.stage != stageReview {
+		lines = append(lines, "", sInfo.Render("◐ sending…"))
+	}
+	if p.err != "" {
+		lines = append(lines, "", sBad.Width(textW).Render("✘ "+p.err))
+	}
+	lines = append(lines, "", sMuted.Render(hints))
+	body := strings.Split(strings.Join(lines, "\n"), "\n")
+	boxH := min(len(body)+2, h)
+	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel(title, strings.Join(body, "\n"), w, boxH, true))
+}

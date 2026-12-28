@@ -114,12 +114,18 @@ func (m *Model) footer() string {
 		hints = [][2]string{{"y", "confirm delete"}, {"any", "cancel"}}
 	case m.msg != nil:
 		hints = [][2]string{{"j/k", "scroll"}, {"pgup/pgdn", "page"}, {"esc", "close"}}
+	case m.cmdp != nil:
+		hints = [][2]string{{"esc", "close"}}
+	case m.tab == tabFleet && m.fleetDev:
+		hints = [][2]string{{"j/k", "device"}, {"a", "device commands"}, {"esc", "back to replicants"}}
+	case m.tab == tabFleet:
+		hints = append(hints, [2]string{"enter", "devices"}, [2]string{"a", "replicant commands"})
 	case m.tab == tabComms:
 		hints = append(hints, [2]string{"enter", "read"}, [2]string{"f", "filter"})
 	case m.tab == tabUplink:
 		hints = append(hints, [2]string{"s", "local/bobd"}, [2]string{"r", "register/rotate"}, [2]string{"enter", "paste token"}, [2]string{"d", "delete token"})
 	}
-	if m.msg == nil && m.acct == nil && !m.editing {
+	if m.msg == nil && m.acct == nil && m.cmdp == nil && !m.editing {
 		hints = append(hints, [2]string{"q", "quit"})
 	}
 	parts := make([]string, len(hints))
@@ -267,13 +273,13 @@ func (m *Model) commsLines(events []game.Event, n, cursor int) string {
 func (m *Model) fleetView(h int) string {
 	tableH := len(m.snap.Replicants) + 4
 	var rows []string
-	rows = append(rows, sMuted.Render(fmt.Sprintf("  %-9s %-8s %-11s %-22s %-14s %-14s %s", "CODE", "NAME", "STATE", "LOCATION", "HULL", "ENERGY", "TASK")))
+	rows = append(rows, sMuted.Render(fmt.Sprintf("  %-9s %-8s %-11s %-22s %-13s %-13s %s", "CODE", "NAME", "STATE", "LOCATION", "HULL", "ENERGY", "TASK")))
 	for i, r := range m.snap.Replicants {
 		task := sMuted.Render("—")
 		if r.Task != nil {
 			task = progress(r.Task.Progress(m.now), 10, pal.Primary) + " T-" + eta(r.Task.EndsAt.Sub(m.now))
 		}
-		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gauge(r.Hull, 8), gaugeOrNA(r.Energy, 8), task)
+		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gaugeOrNA(r.Hull, 8), gaugeOrNA(r.Energy, 8), task)
 		if i == m.sel {
 			row = sSel.Render("▸ ") + row
 		} else {
@@ -281,17 +287,34 @@ func (m *Model) fleetView(h int) string {
 		}
 		rows = append(rows, row)
 	}
+	if m.cmdp != nil {
+		return m.commandOverlay(h)
+	}
 	r, _ := m.selected()
 	var dev []string
-	for _, d := range r.Devices {
-		dev = append(dev, fmt.Sprintf("%s %s  %-16s %-22s %s", activityGlyph(string(d.Activity)), d.Code, d.Type, d.Location, sMuted.Render(d.Resource)))
+	for i, d := range r.Devices {
+		host := "      "
+		if d.Host {
+			host = sPrimary.Render("⬢ host")
+		}
+		row := fmt.Sprintf("%s %s  %-16s %s  %-22s %s", activityGlyph(string(d.Activity)), d.Code, d.Type, host, d.Location, sMuted.Render(d.Resource))
+		if m.fleetDev && i == clamp(m.devSel, len(r.Devices)) {
+			row = sSel.Render("▸ ") + row
+		} else {
+			row = "  " + row
+		}
+		dev = append(dev, row)
 	}
 	if len(dev) == 0 {
-		dev = []string{sMuted.Render("no deployed devices")}
+		dev = []string{sMuted.Render("no devices")}
+	}
+	title := "DEVICES · " + strings.ToUpper(r.Name)
+	if !m.fleetDev {
+		title += " · enter to select"
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,
-		panel("REPLICANTS", strings.Join(rows, "\n"), m.w, tableH, true),
-		panel("DEVICES · "+strings.ToUpper(r.Name), strings.Join(dev, "\n"), m.w, h-tableH, false))
+		panel("REPLICANTS", strings.Join(rows, "\n"), m.w, tableH, !m.fleetDev),
+		panel(title, strings.Join(dev, "\n"), m.w, h-tableH, m.fleetDev))
 }
 
 // ── STARMAP ───────────────────────────────────────────────────────────
@@ -494,7 +517,7 @@ func (m *Model) sourceNote() string {
 // gaugeOrNA draws a gauge, or a dash when the source has no value for it.
 func gaugeOrNA(v float64, width int) string {
 	if v == game.Unknown {
-		return sMuted.Render(strings.Repeat("·", width) + "   —")
+		return sMuted.Render(strings.Repeat("·", width) + "    —")
 	}
 	return gauge(v, width) + " " + pct(v)
 }

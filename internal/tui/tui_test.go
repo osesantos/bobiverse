@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/osesantos/bobiverse/internal/commands"
 	"github.com/osesantos/bobiverse/internal/game"
 	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/mock"
@@ -40,6 +41,25 @@ type stubAccounts struct {
 	meErr     error
 	markErr   error
 	marked    [][]int64
+	posts     []posted
+	postErr   error
+}
+
+type posted struct {
+	path string
+	body map[string]any
+}
+
+func (a *stubAccounts) Post(_ context.Context, _ string, path string, body, out any) error {
+	b, _ := body.(map[string]any)
+	a.posts = append(a.posts, posted{path: path, body: b})
+	if a.postErr != nil {
+		return a.postErr
+	}
+	if o, ok := out.(*map[string]any); ok {
+		*o = map[string]any{"status": "ok", "dry_run": b["dry_run"] == true}
+	}
+	return nil
 }
 
 func (a *stubAccounts) MarkRead(_ context.Context, _ string, ids []int64) error {
@@ -81,10 +101,10 @@ func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error)
 
 // drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
 func drain(m *Model, cmd tea.Cmd) {
-	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy)) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy)) {
 		msg := cmd()
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -105,6 +125,10 @@ func send(m *Model, keys ...string) {
 			msg = tea.KeyPressMsg{Code: tea.KeyTab}
 		case "right":
 			msg = tea.KeyPressMsg{Code: tea.KeyRight}
+		case "down":
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		case "up":
+			msg = tea.KeyPressMsg{Code: tea.KeyUp}
 		default:
 			r := []rune(k)[0]
 			msg = tea.KeyPressMsg{Code: r, Text: k}
@@ -631,8 +655,8 @@ func TestUnknownEnergyRendersDash(t *testing.T) {
 }
 
 func TestResourceOrderKeepsUnknownTypes(t *testing.T) {
-	got := resourceOrder(map[string]int{"carbon": 1, "volatiles": 2, "exotics": 3})
-	if got[len(got)-2] != "exotics" || got[len(got)-1] != "volatiles" || got[0] != "structural" {
+	got := resourceOrder(map[string]int{"carbon": 1, "zeta": 2, "exotics": 3})
+	if got[len(got)-2] != "exotics" || got[len(got)-1] != "zeta" || got[0] != "structural" {
 		t.Fatalf("order = %v", got)
 	}
 }
@@ -819,5 +843,170 @@ func TestQuitFlushesPendingMarks(t *testing.T) {
 	m.FlushReadsNow()
 	if len(stub(m).marked) != 1 {
 		t.Fatal("quitting should send pending marks")
+	}
+}
+
+// invalidatingFeed wraps the mock to record which cache keys a command cleared.
+type invalidatingFeed struct {
+	Feed
+	keys []string
+}
+
+func (f *invalidatingFeed) Invalidate(keys ...string) { f.keys = append(f.keys, keys...) }
+
+func commandModel(t *testing.T) (*Model, *invalidatingFeed) {
+	m := newModel(t, &memKeys{token: "tok"})
+	f := &invalidatingFeed{Feed: m.feed}
+	m.feed = f
+	return m, f
+}
+
+func TestFleetDrillDownToDevices(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "2")
+	if !strings.Contains(screen(m), "enter to select") {
+		t.Fatal("level one should invite enter")
+	}
+	send(m, "enter", "j")
+	if !m.fleetDev || m.devSel != 1 {
+		t.Fatalf("enter should drill into devices and j move there (dev=%v sel=%d)", m.fleetDev, m.devSel)
+	}
+	if out := screen(m); !strings.Contains(out, "⬢ host") || !strings.Contains(out, "▸ ⛏ A1B2C3D4") {
+		t.Fatal("devices should show the host vessel and the cursor")
+	}
+	send(m, "esc", "j")
+	if m.fleetDev || m.sel != 1 || m.devSel != 0 {
+		t.Fatal("esc should go back and j move between replicants again")
+	}
+}
+
+func TestCommandMenusFollowSelection(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a")
+	if m.cmdp == nil || !slices.Equal(names(m.cmdp.options), []string{"travel", "scan", "print"}) {
+		t.Fatal("a on a replicant should list replicant commands")
+	}
+	send(m, "esc", "enter", "j", "j", "j", "a")
+	if m.cmdp == nil || !slices.Equal(names(m.cmdp.options), []string{"stow", "recall", "start_mining"}) {
+		t.Fatalf("an idle drone offers catalogue ∩ available_commands, got %v", names(m.cmdp.options))
+	}
+}
+
+func names(cs []commands.Command) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+func TestCommandsNeedTokenAndLocal(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "2", "a")
+	if m.cmdp != nil || !strings.Contains(screen(m), "add an API token") {
+		t.Fatal("no token, no commands")
+	}
+	b := newModel(t, &memKeys{token: "tok"})
+	send(b, "5", "s", "2", "a")
+	if b.cmdp != nil || !strings.Contains(screen(b), "BOBD mode") {
+		t.Fatal("bobd mode, no direct commands")
+	}
+}
+
+func TestSafeDeviceCommandSendsOnceAndInvalidates(t *testing.T) {
+	m, feed := commandModel(t)
+	send(m, "2", "enter", "j", "a")
+	typeText(m, "ret")
+	send(m, "enter", "right", "right", "right", "enter")
+	if m.cmdp.stage != stageReview || !strings.Contains(screen(m), `"resource_type": "carbon"`) {
+		t.Fatal("review should show the exact request")
+	}
+	if len(stub(m).posts) != 0 {
+		t.Fatal("nothing may be sent before y")
+	}
+	send(m, "y")
+	p := stub(m).posts
+	if len(p) != 1 || p[0].path != "/v1/devices/A1B2C3D4" || p[0].body["command"] != "retarget" || p[0].body["resource_type"] != "carbon" {
+		t.Fatalf("posts = %+v", p)
+	}
+	if m.cmdp.stage != stageDone || !strings.Contains(screen(m), "retarget sent") {
+		t.Fatal("the result should show")
+	}
+	if !slices.Contains(feed.keys, "devices") || !slices.Contains(feed.keys, "replicants/57F0F6C8") {
+		t.Fatalf("invalidated = %v", feed.keys)
+	}
+	send(m, "enter")
+	if m.cmdp != nil {
+		t.Fatal("enter closes the result")
+	}
+}
+
+func TestCostlyTravelRunsDryRunFirst(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a")
+	typeText(m, "tra")
+	send(m, "enter")
+	typeText(m, "SOL-BELT-1")
+	send(m, "enter")
+	p := stub(m).posts
+	if len(p) != 1 || p[0].body["dry_run"] != true || p[0].path != "/v1/replicants/57F0F6C8/travel" {
+		t.Fatalf("entering review should run only the dry run, posts = %+v", p)
+	}
+	if !strings.Contains(screen(m), "Dry run (nothing moved yet)") {
+		t.Fatal("the dry run should show")
+	}
+	send(m, "y")
+	p = stub(m).posts
+	if len(p) != 2 || p[1].body["dry_run"] != nil || p[1].body["destination"] != "SOL-BELT-1" {
+		t.Fatalf("y should send the real travel without dry_run, posts = %+v", p)
+	}
+}
+
+func TestEscAtReviewSendsNothing(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a")
+	typeText(m, "scan")
+	send(m, "enter", "esc")
+	if m.cmdp != nil || len(stub(m).posts) != 0 {
+		t.Fatal("esc must cancel without sending")
+	}
+}
+
+func TestMissingArgBlocksReview(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a")
+	typeText(m, "print")
+	send(m, "enter", "enter")
+	if m.cmdp.stage != stageForm || !strings.Contains(screen(m), "device_type is required") {
+		t.Fatal("a required arg should block the review")
+	}
+}
+
+func TestSendErrorIsShownNotRetried(t *testing.T) {
+	m, _ := commandModel(t)
+	stub(m).postErr = &replicant.APIError{Status: 400, Message: "Insufficient conductive resource"}
+	send(m, "2", "a")
+	typeText(m, "scan")
+	send(m, "enter", "y")
+	if len(stub(m).posts) != 1 || !strings.Contains(screen(m), "Insufficient conductive resource") {
+		t.Fatal("an API error should show once, with no retry")
+	}
+}
+
+func TestFleetColumnsAlign(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Replicants[1].Energy = game.Unknown
+	send(m, "2")
+	var taskCols []int
+	for _, l := range strings.Split(screen(m), "\n") {
+		if i := strings.Index(l, "TASK"); i >= 0 {
+			taskCols = append(taskCols, ansi.StringWidth(l[:i]))
+		}
+		if i := strings.Index(l, "T-"); i >= 0 && strings.Contains(l, "Riker") {
+			taskCols = append(taskCols, ansi.StringWidth(l[:i])-11)
+		}
+	}
+	if len(taskCols) != 2 || taskCols[0] != taskCols[1] {
+		t.Fatalf("TASK header and Riker's task should start in the same column, got %v", taskCols)
 	}
 }
