@@ -74,10 +74,11 @@ bobctl follows the XDG base directories.
 
 | Path | What |
 |---|---|
+| `~/.config/bobctl/config.json` | Settings: data source and `bobd_url` |
 | `~/.local/state/bobctl/profile.json` | Email, name, timezone, replicant code and name |
 | `~/.cache/bobctl/<key>.json` | Cached responses and state, each with `stored_at` and `expires_at` |
 
-`$XDG_STATE_HOME` and `$XDG_CACHE_HOME` are honoured. There is no config file yet. Deleting the cache folder is always safe.
+`$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_CACHE_HOME` are honoured. Deleting the cache folder is always safe.
 
 - 🔐 The API token is **never** written here. It stays in the keyring.
 - 📝 Files are written atomically and are readable only by you (`0600`, folder `0700`).
@@ -90,11 +91,31 @@ bobctl follows the XDG base directories.
 - 🔁 **Repaints live.** Run `omarchy theme set <name>` and a running bobctl changes colour straight away.
 - 🌍 **Works anywhere.** Without Omarchy, it uses gruvbox-material.
 
-## Data
+## Data sources
 
-All data is simulated by `internal/mock` for now.
-Event names, location codes and device codes follow the formats in the Replicant Space docs.
-Live data will come from `bobd` (see the milestone 1 plan).
+Switch on UPLINK with `s`. The choice is saved in `~/.config/bobctl/config.json`.
+
+| Source | What it does |
+|---|---|
+| **LOCAL** | bobctl reads the Replicant Space API itself, with the token from the keyring. Without a token it shows mock data. |
+| **BOBD** | bobctl polls `GET {bobd_url}/api/v1/snapshot` and does no API work itself. `bobd_url` defaults to `http://localhost:8080`. |
+
+How LOCAL treats the API:
+
+| Screen | Endpoint | Cache TTL |
+|---|---|---|
+| Fleet | `GET /v1/accounts/me` | 60 s |
+| Vessel, task ETAs | `GET /v1/replicants/{code}` | 20 s |
+| Devices, hull | `GET /v1/devices` | 60 s |
+| Cargo | `GET /v1/inventory` | 30 s |
+| Comms | `GET /v1/events?limit=50` | 15 s |
+| Starmap | `GET /v1/replicants/{code}/stars` | 10 min |
+| Objectives | `GET /v1/tutorials` | 5 min |
+
+- 📖 Read-only: LOCAL only sends `GET` requests.
+- 🚦 A rate limiter keeps it under 100 requests a minute (the API allows 120). A `429` pauses fetching for the `Retry-After` time.
+- 💾 Responses go through `~/.cache/bobctl`. On an error, the last known value stays on screen and UPLINK shows the error.
+- 🛡️ The API has no hull or energy. Hull is the hosting vessel's `operational_capacity`. Energy shows as `—`.
 
 ## Layout
 
@@ -102,8 +123,9 @@ Live data will come from `bobd` (see the milestone 1 plan).
 |---|---|
 | `cmd/bobctl` | Entry point |
 | `internal/game` | Read-only fleet model the clients render |
+| `internal/live` | LOCAL feed (API → cache → snapshot) and BOBD feed |
 | `internal/mock` | Deterministic simulated universe |
-| `internal/replicant` | Replicant Space API client (account calls for now) |
+| `internal/replicant` | Replicant Space API client |
 | `internal/localstate` | Profile (`~/.local/state/bobctl`) and response cache (`~/.cache/bobctl`) |
 | `internal/secret` | API token in the OS keyring |
 | `internal/tui` | Bubble Tea v2 views and the Omarchy-aware theme |

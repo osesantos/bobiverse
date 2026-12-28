@@ -40,6 +40,9 @@ type Device struct {
 	Resource string
 }
 
+// Unknown marks a gauge the data source cannot fill, such as energy from the live API.
+const Unknown = -1.0
+
 type Replicant struct {
 	Code     string
 	Name     string
@@ -47,7 +50,7 @@ type Replicant struct {
 	Star     string
 	Activity Activity
 	Hull     float64
-	Energy   float64
+	Energy   float64 // Unknown when the source has no value
 	Task     *Task
 	Devices  []Device
 }
@@ -80,6 +83,7 @@ type Sync struct {
 	RateLimit    int
 	EventsSeen   int
 	StreamCursor string
+	LastError    string
 }
 
 // HitRatio returns cache hits over all lookups, or 0 with no lookups yet.

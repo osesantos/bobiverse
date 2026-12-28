@@ -1,0 +1,456 @@
+// Package live builds game snapshots from the Replicant Space API, through the disk cache and a rate limiter.
+package live
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/time/rate"
+
+	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/localstate"
+	"github.com/osesantos/bobiverse/internal/replicant"
+)
+
+// TTLs per resource: fast-moving state refreshes often, catalogue-like data rarely.
+var (
+	ttlMe        = 60 * time.Second
+	ttlReplicant = 20 * time.Second
+	ttlDevices   = 60 * time.Second
+	ttlInventory = 30 * time.Second
+	ttlEvents    = 15 * time.Second
+	ttlStars     = 10 * time.Minute
+	ttlTutorials = 5 * time.Minute
+)
+
+const (
+	readLimit    = 120
+	refreshEvery = 5 * time.Second
+	callTimeout  = 15 * time.Second
+)
+
+// Getter is the authenticated read the feed needs; *replicant.Client satisfies it.
+type Getter interface {
+	Get(ctx context.Context, token, path string, query url.Values, out any) error
+}
+
+// Feed refreshes in the background and hands out the latest snapshot without blocking.
+type Feed struct {
+	api   Getter
+	token string
+	cache *localstate.Cache
+	clock func() time.Time
+	limit *rate.Limiter
+
+	mu          sync.Mutex
+	snap        game.Snapshot
+	calls       []time.Time
+	pausedUntil time.Time
+	hits, miss  int
+	apiCalls    int
+
+	once   sync.Once
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// New returns a feed that starts fetching on the first Snapshot call.
+func New(api Getter, token string, cache *localstate.Cache, clock func() time.Time) *Feed {
+	f := &Feed{
+		api: api, token: token, cache: cache, clock: clock,
+		limit: rate.NewLimiter(rate.Every(600*time.Millisecond), 5),
+		done:  make(chan struct{}),
+	}
+	f.snap.Sync = game.Sync{Source: "local", RateLimit: readLimit}
+	return f
+}
+
+func (f *Feed) Snapshot(time.Time) game.Snapshot {
+	f.once.Do(f.start)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.snap
+	s.Sync.APICalls, s.Sync.CacheHits, s.Sync.CacheMisses = f.apiCalls, f.hits, f.miss
+	s.Sync.RateUsed = f.recentCalls(f.clock())
+	return s
+}
+
+func (f *Feed) Close() error {
+	f.once.Do(func() { close(f.done) })
+	if f.cancel != nil {
+		f.cancel()
+		<-f.done
+	}
+	return nil
+}
+
+func (f *Feed) start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	f.cancel = cancel
+	go func() {
+		defer close(f.done)
+		for {
+			f.Refresh(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(refreshEvery):
+			}
+		}
+	}()
+}
+
+// Refresh builds one snapshot; it is exported so tests can drive it without the background loop.
+func (f *Feed) Refresh(ctx context.Context) {
+	s, err := f.build(ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s.Sync.Source, s.Sync.RateLimit = "local", readLimit
+	s.Sync.Connected = err == nil
+	s.Sync.LastSync = f.snap.Sync.LastSync
+	if err == nil {
+		s.Sync.LastSync = f.clock()
+	} else {
+		s.Sync.LastError = err.Error()
+	}
+	if len(s.Replicants) == 0 && err != nil {
+		s.Replicants, s.Inventory, s.Stars, s.Events, s.Objectives = f.snap.Replicants, f.snap.Inventory, f.snap.Stars, f.snap.Events, f.snap.Objectives
+	}
+	f.snap = s
+}
+
+func (f *Feed) recentCalls(now time.Time) int {
+	f.calls = slices.DeleteFunc(f.calls, func(t time.Time) bool { return now.Sub(t) > time.Minute })
+	return len(f.calls)
+}
+
+var errPaused = errors.New("rate limited by Replicant Space, waiting")
+
+// fetch reads key from the cache, calling the API only when the entry is missing or stale.
+// On an API error it falls back to the stale value, so the screen keeps the last known state.
+func fetch[T any](ctx context.Context, f *Feed, key, path string, q url.Values, ttl time.Duration) (T, error) {
+	var cached T
+	e, ok, _ := f.cache.Get(key, &cached)
+	if ok && e.Fresh {
+		f.count(true)
+		return cached, nil
+	}
+	f.count(false)
+	var out T
+	if err := f.call(ctx, path, q, &out); err != nil {
+		if ok {
+			return cached, err
+		}
+		return out, err
+	}
+	_ = f.cache.Put(key, out, ttl)
+	return out, nil
+}
+
+func (f *Feed) count(hit bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if hit {
+		f.hits++
+	} else {
+		f.miss++
+	}
+}
+
+func (f *Feed) call(ctx context.Context, path string, q url.Values, out any) error {
+	f.mu.Lock()
+	paused := f.clock().Before(f.pausedUntil)
+	f.mu.Unlock()
+	if paused {
+		return errPaused
+	}
+	if err := f.limit.Wait(ctx); err != nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	err := f.api.Get(cctx, f.token, path, q, out)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.apiCalls++
+	f.calls = append(f.calls, f.clock())
+	var ae *replicant.APIError
+	if errors.As(err, &ae) && ae.Status == 429 {
+		f.pausedUntil = f.clock().Add(max(ae.RetryAfter, 10*time.Second))
+	}
+	return err
+}
+
+// ── wire types: only the fields we use; unknown fields are ignored ─────────
+
+type meResp struct {
+	Email      string `json:"email"`
+	Name       string `json:"name"`
+	Replicants []struct {
+		Code string `json:"replicant_code"`
+		Name string `json:"name"`
+		Star string `json:"current_star"`
+	} `json:"replicants"`
+}
+
+type timed struct {
+	StartedAt   string `json:"started_at"`
+	DepartedAt  string `json:"departed_at"`
+	ArrivesAt   string `json:"arrives_at"`
+	CompletesAt string `json:"completes_at"`
+	Destination string `json:"destination"`
+	DeviceType  string `json:"device_type"`
+	Resource    string `json:"resource_type"`
+}
+
+type replicantResp struct {
+	Code       string `json:"replicant_code"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Location   string `json:"location"`
+	HostedCode string `json:"hosted_device_code"`
+	Travel     *timed `json:"travel"`
+	Mining     *timed `json:"mining"`
+	Printing   *timed `json:"printing"`
+}
+
+type deviceResp struct {
+	Devices []struct {
+		Code      string   `json:"device_code"`
+		Type      string   `json:"device_type"`
+		Replicant string   `json:"replicant_code"`
+		Location  string   `json:"location"`
+		Capacity  *float64 `json:"operational_capacity"`
+		Travel    *timed   `json:"travel"`
+		Mining    *timed   `json:"mining"`
+		Printing  *timed   `json:"printing"`
+		Scan      *timed   `json:"scan"`
+	} `json:"devices"`
+}
+
+type inventoryResp struct {
+	Locations []struct {
+		Items []struct {
+			Resource string `json:"resource_type"`
+			Quantity int    `json:"quantity"`
+		} `json:"items"`
+	} `json:"locations"`
+}
+
+type eventsResp struct {
+	Events []struct {
+		ID         string         `json:"id"`
+		Category   string         `json:"category"`
+		Event      string         `json:"event"`
+		DeviceCode string         `json:"device_code"`
+		Payload    map[string]any `json:"payload"`
+		CreatedAt  string         `json:"created_at"`
+	} `json:"events"`
+}
+
+type starsResp struct {
+	Stars []struct {
+		Designation string `json:"designation"`
+		Explored    bool   `json:"explored"`
+		Position    struct {
+			X, Y float64
+		} `json:"position"`
+	} `json:"stars"`
+}
+
+type tutorialsResp struct {
+	Tutorials []struct {
+		Name      string `json:"name"`
+		Order     int    `json:"order"`
+		Completed bool   `json:"completed"`
+	} `json:"tutorials"`
+}
+
+// build assembles a snapshot; the first error is returned but every part that could load is kept.
+func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
+	var errs []error
+	keep := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	var s game.Snapshot
+	me, err := fetch[meResp](ctx, f, "accounts/me", "/v1/accounts/me", nil, ttlMe)
+	keep(err)
+	s.Account = me.Name
+
+	devs, err := fetch[deviceResp](ctx, f, "devices", "/v1/devices", url.Values{"limit": {"100"}}, ttlDevices)
+	keep(err)
+	capacity := map[string]float64{}
+	byReplicant := map[string][]game.Device{}
+	for _, d := range devs.Devices {
+		if d.Capacity != nil {
+			capacity[d.Code] = normalise(*d.Capacity)
+		}
+		dev := game.Device{Code: d.Code, Type: d.Type, Location: d.Location, Activity: game.Idle}
+		switch {
+		case d.Mining != nil:
+			dev.Activity, dev.Resource = game.Mining, d.Mining.Resource
+		case d.Travel != nil:
+			dev.Activity = game.Traveling
+		case d.Printing != nil:
+			dev.Activity = game.Printing
+		case d.Scan != nil:
+			dev.Activity = game.Scanning
+		}
+		byReplicant[d.Replicant] = append(byReplicant[d.Replicant], dev)
+	}
+
+	stars := map[string]bool{}
+	for _, mr := range me.Replicants {
+		r, err := fetch[replicantResp](ctx, f, "replicants/"+mr.Code, "/v1/replicants/"+url.PathEscape(mr.Code), nil, ttlReplicant)
+		keep(err)
+		rep := game.Replicant{Code: mr.Code, Name: first(r.Name, mr.Name), Star: mr.Star, Location: r.Location, Activity: game.Idle, Hull: 1, Energy: game.Unknown}
+		if c, ok := capacity[r.HostedCode]; ok {
+			rep.Hull = c
+		}
+		switch {
+		case r.Travel != nil:
+			rep.Activity = game.Traveling
+			rep.Task = task("travel → "+r.Travel.Destination, first(r.Travel.DepartedAt, r.Travel.StartedAt), r.Travel.ArrivesAt)
+		case r.Printing != nil:
+			rep.Activity = game.Printing
+			rep.Task = task("print "+r.Printing.DeviceType, r.Printing.StartedAt, r.Printing.CompletesAt)
+		case r.Mining != nil:
+			rep.Activity = game.Mining
+		}
+		for _, d := range byReplicant[mr.Code] {
+			if d.Code != r.HostedCode {
+				rep.Devices = append(rep.Devices, d)
+			}
+		}
+		stars[mr.Star] = true
+		s.Replicants = append(s.Replicants, rep)
+	}
+
+	inv, err := fetch[inventoryResp](ctx, f, "inventory", "/v1/inventory", nil, ttlInventory)
+	keep(err)
+	s.Inventory = map[string]int{}
+	for _, l := range inv.Locations {
+		for _, it := range l.Items {
+			s.Inventory[it.Resource] += it.Quantity
+		}
+	}
+
+	ev, err := fetch[eventsResp](ctx, f, "events", "/v1/events", url.Values{"limit": {"50"}}, ttlEvents)
+	keep(err)
+	for _, e := range ev.Events {
+		s.Events = append(s.Events, game.Event{ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode, Summary: summary(e.Payload), CreatedAt: parseTime(e.CreatedAt)})
+	}
+	sort.SliceStable(s.Events, func(i, j int) bool { return s.Events[i].CreatedAt.After(s.Events[j].CreatedAt) })
+	if len(s.Events) > 0 {
+		s.Sync.StreamCursor, s.Sync.EventsSeen = s.Events[0].ID, len(s.Events)
+	}
+
+	if len(me.Replicants) > 0 {
+		code := me.Replicants[0].Code
+		st, err := fetch[starsResp](ctx, f, "stars/"+code, "/v1/replicants/"+url.PathEscape(code)+"/stars", url.Values{"per_page": {"100"}}, ttlStars)
+		keep(err)
+		s.Stars = project(st, stars)
+	}
+
+	tut, err := fetch[tutorialsResp](ctx, f, "tutorials", "/v1/tutorials", nil, ttlTutorials)
+	keep(err)
+	sort.SliceStable(tut.Tutorials, func(i, j int) bool { return tut.Tutorials[i].Order < tut.Tutorials[j].Order })
+	for _, t := range tut.Tutorials {
+		s.Objectives = append(s.Objectives, game.Objective{Title: t.Name, Done: t.Completed})
+	}
+	return s, errors.Join(errs...)
+}
+
+// project scales star positions into the unit square the starmap draws.
+func project(st starsResp, visited map[string]bool) []game.Star {
+	if len(st.Stars) == 0 {
+		return nil
+	}
+	minX, maxX, minY, maxY := st.Stars[0].Position.X, st.Stars[0].Position.X, st.Stars[0].Position.Y, st.Stars[0].Position.Y
+	for _, s := range st.Stars {
+		minX, maxX = min(minX, s.Position.X), max(maxX, s.Position.X)
+		minY, maxY = min(minY, s.Position.Y), max(maxY, s.Position.Y)
+	}
+	scale := func(v, lo, hi float64) float64 {
+		if hi == lo {
+			return 0.5
+		}
+		return 0.05 + 0.9*(v-lo)/(hi-lo)
+	}
+	out := make([]game.Star, 0, len(st.Stars))
+	for _, s := range st.Stars {
+		out = append(out, game.Star{
+			Designation: s.Designation,
+			X:           scale(s.Position.X, minX, maxX),
+			Y:           scale(s.Position.Y, minY, maxY),
+			Explored:    s.Explored || visited[s.Designation],
+			Visited:     visited[s.Designation],
+		})
+	}
+	return out
+}
+
+func task(label, start, end string) *game.Task {
+	s, e := parseTime(start), parseTime(end)
+	if e.IsZero() {
+		return nil
+	}
+	if s.IsZero() {
+		s = e
+	}
+	return &game.Task{Label: label, StartedAt: s, EndsAt: e}
+}
+
+// parseTime accepts RFC 3339 and the naive ISO form some endpoints return; zero when empty or unknown.
+func parseTime(v string) time.Time {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999", "2006-01-02T15:04:05"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// normalise maps capacity to 0..1 whether the API reports a fraction or a percentage.
+func normalise(v float64) float64 {
+	if v > 1 {
+		v /= 100
+	}
+	return min(max(v, 0), 1)
+}
+
+func summary(p map[string]any) string {
+	keys := make([]string, 0, len(p))
+	for k := range p {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		switch v := p[k].(type) {
+		case map[string]any, []any:
+			continue
+		default:
+			parts = append(parts, fmt.Sprintf("%s=%v", k, v))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func first(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

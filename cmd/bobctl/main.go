@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/osesantos/bobiverse/internal/live"
 	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/mock"
 	"github.com/osesantos/bobiverse/internal/replicant"
@@ -22,6 +23,10 @@ func (keyring) Save(t string) error   { return secret.Save(t) }
 func (keyring) Delete() error         { return secret.Delete() }
 
 func main() {
+	cfgDir, err := localstate.ConfigDir()
+	if err != nil {
+		fail(err)
+	}
 	state, err := localstate.StateDir()
 	if err != nil {
 		fail(err)
@@ -30,9 +35,21 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	local := tui.Local{StateDir: state, CacheDir: cache, Profiles: localstate.Profiles{Dir: state}, Cache: localstate.NewCache(cache, time.Now)}
-	feed := mock.New(uint64(time.Now().UnixNano()), time.Now())
-	if _, err := tea.NewProgram(tui.New(feed, keyring{}, replicant.New(), local, time.Now, tui.OmarchyDir())).Run(); err != nil {
+	local := tui.Local{ConfigDir: cfgDir, Configs: localstate.Configs{Dir: cfgDir}, StateDir: state, CacheDir: cache, Profiles: localstate.Profiles{Dir: state}, Cache: localstate.NewCache(cache, time.Now)}
+	api := replicant.New()
+	sources := func(cfg localstate.Config, token string) tui.Feed {
+		switch {
+		case cfg.Source == localstate.SourceBobd:
+			return live.NewRemote(cfg.BobdURL, time.Now)
+		case token == "":
+			return mock.New(uint64(time.Now().UnixNano()), time.Now())
+		}
+		return live.New(api, token, local.Cache, time.Now)
+	}
+	m := tui.New(sources, keyring{}, api, local, time.Now, tui.OmarchyDir())
+	defer m.Close()
+	if _, err := tea.NewProgram(m).Run(); err != nil {
+		m.Close()
 		fail(err)
 	}
 }

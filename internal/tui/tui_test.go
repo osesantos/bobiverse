@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/osesantos/bobiverse/internal/game"
 	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/mock"
 	"github.com/osesantos/bobiverse/internal/replicant"
@@ -107,11 +108,22 @@ func send(m *Model, keys ...string) {
 
 func typeText(m *Model, s string) { send(m, strings.Split(s, "")...) }
 
+// lastSource records what mockSources was last asked to build.
+var lastSource struct {
+	cfg   localstate.Config
+	token string
+}
+
+func mockSources(cfg localstate.Config, token string) Feed {
+	lastSource.cfg, lastSource.token = cfg, token
+	return mock.New(1, t0)
+}
+
 var t0 = time.Date(2026, 12, 28, 22, 0, 0, 0, time.UTC)
 
 func testLocal(dir string) Local {
 	cache := filepath.Join(dir, "cache")
-	return Local{StateDir: dir, CacheDir: cache, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(cache, func() time.Time { return t0 })}
+	return Local{ConfigDir: dir, Configs: localstate.Configs{Dir: dir}, StateDir: dir, CacheDir: cache, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(cache, func() time.Time { return t0 })}
 }
 
 func newModel(t *testing.T, keys *memKeys) *Model {
@@ -119,7 +131,7 @@ func newModel(t *testing.T, keys *memKeys) *Model {
 }
 
 func newModelIn(dir string, keys *memKeys) *Model {
-	m := New(mock.New(1, t0), keys, &stubAccounts{}, testLocal(dir), func() time.Time { return t0 }, "")
+	m := New(mockSources, keys, &stubAccounts{}, testLocal(dir), func() time.Time { return t0 }, "")
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	return m
 }
@@ -264,7 +276,7 @@ func TestThemeSwitchRepaints(t *testing.T) {
 background = "#000000"
 foreground = "#ffffff"
 `)
-	m := New(mock.New(1, t0), &memKeys{}, &stubAccounts{}, testLocal(t.TempDir()), func() time.Time { return t0 }, dir)
+	m := New(mockSources, &memKeys{}, &stubAccounts{}, testLocal(t.TempDir()), func() time.Time { return t0 }, dir)
 	if hexOf(pal.Primary) != "#111111" {
 		t.Fatal("startup palette not taken from Omarchy")
 	}
@@ -565,5 +577,54 @@ func TestStartupChecksTokenOnlyWhenProfileIsIncomplete(t *testing.T) {
 	drain(m, m.checkToken())
 	if m.profile.ReplicantCode != "C2AF4A82" {
 		t.Fatal("startup check should fill the profile")
+	}
+}
+
+func TestSourceSwitchPersistsAndRebuildsFeed(t *testing.T) {
+	dir := t.TempDir()
+	m := newModelIn(dir, &memKeys{token: "tok"})
+	if lastSource.cfg.Source != localstate.SourceLocal || lastSource.token != "tok" {
+		t.Fatalf("startup source = %+v", lastSource)
+	}
+	send(m, "5", "s")
+	if lastSource.cfg.Source != localstate.SourceBobd || !strings.Contains(screen(m), "via bobd at http://localhost:8080") {
+		t.Fatal("s should switch to bobd")
+	}
+	if cfg, _ := (localstate.Configs{Dir: dir}).Load(); cfg.Source != localstate.SourceBobd {
+		t.Fatal("the choice should be saved")
+	}
+	if newModelIn(dir, &memKeys{token: "tok"}).cfg.Source != localstate.SourceBobd {
+		t.Fatal("a restart should keep bobd")
+	}
+	send(m, "s")
+	if lastSource.cfg.Source != localstate.SourceLocal {
+		t.Fatal("s again should switch back to local")
+	}
+}
+
+func TestNewTokenRebuildsFeed(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	press(m, "5")
+	if lastSource.token != "" || !strings.Contains(screen(m), "MOCK data") {
+		t.Fatal("without a token UPLINK should say the data is mock")
+	}
+	press(m, "enter")
+	paste(m, "fake-token-abc")
+	press(m, "enter")
+	if lastSource.token != "fake-token-abc" {
+		t.Fatal("storing a token should rebuild the feed with it")
+	}
+}
+
+func TestUnknownEnergyRendersDash(t *testing.T) {
+	if !strings.Contains(ansi.Strip(gaugeOrNA(game.Unknown, 6)), "—") {
+		t.Fatal("unknown energy should render a dash")
+	}
+}
+
+func TestResourceOrderKeepsUnknownTypes(t *testing.T) {
+	got := resourceOrder(map[string]int{"carbon": 1, "volatiles": 2, "exotics": 3})
+	if got[len(got)-2] != "exotics" || got[len(got)-1] != "volatiles" || got[0] != "structural" {
+		t.Fatalf("order = %v", got)
 	}
 }

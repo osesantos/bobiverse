@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/secret"
 )
 
@@ -50,7 +51,7 @@ func (m *Model) alerts() []string {
 		if r.Hull < 0.35 {
 			out = append(out, r.Name+" hull critical")
 		}
-		if r.Energy < 0.25 {
+		if r.Energy != game.Unknown && r.Energy < 0.25 {
 			out = append(out, r.Name+" energy low")
 		}
 	}
@@ -114,7 +115,7 @@ func (m *Model) footer() string {
 	case m.tab == tabComms:
 		hints = append(hints, [2]string{"f", "filter"})
 	case m.tab == tabUplink:
-		hints = append(hints, [2]string{"r", "register/rotate"}, [2]string{"enter", "paste token"}, [2]string{"d", "delete token"})
+		hints = append(hints, [2]string{"s", "local/bobd"}, [2]string{"r", "register/rotate"}, [2]string{"enter", "paste token"}, [2]string{"d", "delete token"})
 	}
 	hints = append(hints, [2]string{"q", "quit"})
 	parts := make([]string, len(hints))
@@ -132,7 +133,7 @@ func (m *Model) bridgeView(h int) string {
 	fleetW := 34
 	sideW := 36
 	midW := m.w - fleetW - sideW
-	cargoH := len(game.Resources) + 4
+	cargoH := len(resourceOrder(m.snap.Inventory)) + 4
 	side := lipgloss.JoinVertical(lipgloss.Left,
 		panel("CARGO HOLD", m.cargo(sideW-4), sideW, cargoH, false),
 		panel("OBJECTIVES", m.objectives(), sideW, topH-cargoH, false))
@@ -182,7 +183,7 @@ func (m *Model) vessel(w int) string {
 		"",
 		sMuted.Render("Location ") + " " + sInfo.Render(r.Location),
 		sMuted.Render("Hull     ") + " " + gauge(r.Hull, barW) + " " + pct(r.Hull),
-		sMuted.Render("Energy   ") + " " + gauge(r.Energy, barW) + " " + pct(r.Energy),
+		sMuted.Render("Energy   ") + " " + gaugeOrNA(r.Energy, barW),
 		"",
 	}
 	if t := r.Task; t != nil {
@@ -207,7 +208,7 @@ func (m *Model) cargo(w int) string {
 	}
 	barW := max(w-18, 4)
 	var rows []string
-	for _, res := range game.Resources {
+	for _, res := range resourceOrder(m.snap.Inventory) {
 		v := m.snap.Inventory[res]
 		rows = append(rows, fmt.Sprintf("%-10s %s %5d", res, progress(float64(v)/float64(peak), barW, pal.Aqua), v))
 	}
@@ -264,7 +265,7 @@ func (m *Model) fleetView(h int) string {
 		if r.Task != nil {
 			task = progress(r.Task.Progress(m.now), 10, pal.Primary) + " T-" + eta(r.Task.EndsAt.Sub(m.now))
 		}
-		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gauge(r.Hull, 8), gauge(r.Energy, 8), task)
+		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gauge(r.Hull, 8), gaugeOrNA(r.Energy, 8), task)
 		if i == m.sel {
 			row = sSel.Render("▸ ") + row
 		} else {
@@ -414,7 +415,8 @@ func (m *Model) uplinkView(h int) string {
 		sMuted.Render("State       ") + sText.Render(m.local.StateDir),
 		sMuted.Render("Cache       ") + sText.Render(m.local.CacheDir) + sMuted.Render(m.cacheLine()),
 		sMuted.Render("Endpoint    ") + sText.Render("https://api.replicant.space/v1"),
-		sMuted.Render("Data source ") + sWarn.Render(strings.ToUpper(s.Source)) + sMuted.Render("  · live data arrives with bobd"),
+		sMuted.Render("Data source ") + m.sourceToggle(),
+		sMuted.Render("            ") + m.sourceNote(),
 		sMuted.Render("Rate budget ") + sText.Render("120 reads/min · 60 actions/min per token"),
 		"",
 	}
@@ -424,7 +426,7 @@ func (m *Model) uplinkView(h int) string {
 	case m.confirmDelete:
 		lines = append(lines, sBad.Render("Delete the stored token? [y/N]"))
 	default:
-		lines = append(lines, sKey.Render("r")+sMuted.Render(" register or rotate   ")+sKey.Render("enter")+sMuted.Render(" paste a token   ")+sKey.Render("d")+sMuted.Render(" delete"))
+		lines = append(lines, sKey.Render("r")+sMuted.Render(" register or rotate   ")+sKey.Render("enter")+sMuted.Render(" paste a token   ")+sKey.Render("d")+sMuted.Render(" delete   ")+sKey.Render("s")+sMuted.Render(" switch source"))
 	}
 	lines = append(lines, "", "",
 		sBold.Render("SYNC TELEMETRY"),
@@ -435,6 +437,9 @@ func (m *Model) uplinkView(h int) string {
 		sMuted.Render("Events seen   ")+sText.Render(fmt.Sprint(s.EventsSeen)),
 		sMuted.Render("Stream cursor ")+sText.Render(s.StreamCursor),
 	)
+	if s.LastError != "" {
+		lines = append(lines, sMuted.Render("Last error    ")+sBad.Render(s.LastError))
+	}
 	w := min(m.w, 90)
 	return lipgloss.PlaceHorizontal(m.w, lipgloss.Center, panel("UPLINK", strings.Join(lines, "\n"), w, h, true))
 }
@@ -453,4 +458,45 @@ func (m *Model) accountLine() string {
 func (m *Model) cacheLine() string {
 	s := m.local.Cache.Stats()
 	return fmt.Sprintf("  · %d entries, %.1f KB", s.Entries, float64(s.Bytes)/1024)
+}
+
+func (m *Model) sourceToggle() string {
+	tab := func(label, src string) string {
+		if m.cfg.Source == src {
+			return sTabOn.Render(label)
+		}
+		return sTabOff.Render(label)
+	}
+	return tab("LOCAL", localstate.SourceLocal) + " " + tab("BOBD", localstate.SourceBobd)
+}
+
+func (m *Model) sourceNote() string {
+	switch {
+	case m.cfg.Source == localstate.SourceBobd:
+		return sMuted.Render("via bobd at " + m.cfg.BobdURL)
+	case m.token == "":
+		return sWarn.Render("MOCK data") + sMuted.Render(" · add a token to read your real fleet")
+	}
+	return sMuted.Render("direct to the API · cached in " + m.local.CacheDir)
+}
+
+// gaugeOrNA draws a gauge, or a dash when the source has no value for it.
+func gaugeOrNA(v float64, width int) string {
+	if v == game.Unknown {
+		return sMuted.Render(strings.Repeat("·", width) + "   —")
+	}
+	return gauge(v, width) + " " + pct(v)
+}
+
+// resourceOrder lists the known resources first, then any new type the API reports, alphabetically.
+func resourceOrder(inv map[string]int) []string {
+	out := slices.Clone(game.Resources)
+	var extra []string
+	for k := range inv {
+		if !slices.Contains(out, k) {
+			extra = append(extra, k)
+		}
+	}
+	slices.Sort(extra)
+	return append(out, extra...)
 }

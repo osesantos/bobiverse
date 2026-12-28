@@ -8,6 +8,10 @@ import (
 )
 
 func TestDirsHonourXDG(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-config")
+	if d, _ := ConfigDir(); d != "/tmp/xdg-config/bobctl" {
+		t.Fatalf("ConfigDir = %q", d)
+	}
 	t.Setenv("XDG_STATE_HOME", "/tmp/xdg-state")
 	t.Setenv("XDG_CACHE_HOME", "/tmp/xdg-cache")
 	if d, _ := StateDir(); d != "/tmp/xdg-state/bobctl" {
@@ -81,5 +85,22 @@ func TestCacheRejectsPathTricks(t *testing.T) {
 		if err := c.Put(k, 1, time.Minute); err == nil {
 			t.Errorf("key %q accepted", k)
 		}
+	}
+}
+
+func TestConfigDefaultsAndRoundTrip(t *testing.T) {
+	c := Configs{Dir: t.TempDir()}
+	if got, err := c.Load(); err != nil || got != DefaultConfig {
+		t.Fatalf("default = %+v, %v", got, err)
+	}
+	if err := c.Save(Config{Source: SourceBobd, BobdURL: "http://bobd.lab:8080"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Load(); got.Source != SourceBobd || got.BobdURL != "http://bobd.lab:8080" {
+		t.Fatalf("loaded = %+v", got)
+	}
+	_ = os.WriteFile(filepath.Join(c.Dir, "config.json"), []byte(`{"source":"weird"}`), 0o600)
+	if got, _ := c.Load(); got != DefaultConfig {
+		t.Fatalf("unknown source should fall back to defaults, got %+v", got)
 	}
 }

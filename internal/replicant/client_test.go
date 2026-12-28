@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func server(t *testing.T, h http.HandlerFunc) *Client {
@@ -68,7 +70,7 @@ func TestErrorEnvelope(t *testing.T) {
 	})
 	_, err := c.Recover(context.Background(), "x@y")
 	var ae *APIError
-	if !errors.As(err, &ae) || ae.Status != 429 || ae.Message != "Too Many Requests, retry after 47s" {
+	if !errors.As(err, &ae) || ae.Status != 429 || ae.Message != "Too Many Requests, retry after 47s" || ae.RetryAfter != 47*time.Second {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -124,5 +126,18 @@ func TestIsStatus(t *testing.T) {
 	err := error(&APIError{Status: 404})
 	if !IsStatus(err, 410, 404) || IsStatus(err, 401) || IsStatus(errors.New("x"), 404) {
 		t.Fatal("IsStatus wrong")
+	}
+}
+
+func TestGetAddsQueryAndBearer(t *testing.T) {
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/events" || r.URL.Query().Get("limit") != "50" || r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("unexpected %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`{"events":[]}`))
+	})
+	var out map[string]any
+	if err := c.Get(context.Background(), "tok", "/v1/events", url.Values{"limit": {"50"}}, &out); err != nil {
+		t.Fatal(err)
 	}
 }

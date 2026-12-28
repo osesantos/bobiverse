@@ -1,0 +1,227 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/time/rate"
+
+	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/localstate"
+	"github.com/osesantos/bobiverse/internal/replicant"
+)
+
+// Fixtures use the field names from the OpenAPI spec, plus an unknown field to prove it is ignored.
+var fixtures = map[string]string{
+	"/v1/accounts/me": `{"email":"bob@example.com","name":"Bob","replicants":[{"replicant_code":"57F0F6C8","name":"bob-1","current_star":"SOL"}],"new_field":true}`,
+	"/v1/replicants/57F0F6C8": `{"replicant_code":"57F0F6C8","name":"bob-1","location":"SOL-OORT","hosted_device_code":"F54FA154",
+		"travel":{"destination":"SOL-BELT-1","departed_at":"2026-12-28T12:00:00+00:00","arrives_at":"2026-12-28T12:01:00+00:00"}}`,
+	"/v1/devices": `{"devices":[
+		{"device_code":"F54FA154","device_type":"heaven_vessel","replicant_code":"57F0F6C8","location":"SOL-OORT","operational_capacity":80},
+		{"device_code":"A1B2C3D4","device_type":"mining_drone","replicant_code":"57F0F6C8","location":"SOL-BELT-1","mining":{"resource_type":"carbon"}}]}`,
+	"/v1/inventory": `{"locations":[{"location":"SOL-BELT-1","items":[{"resource_type":"carbon","quantity":25},{"resource_type":"structural","quantity":100}]},
+		{"location":"SOL-4","items":[{"resource_type":"carbon","quantity":5}]}]}`,
+	"/v1/events": `{"events":[
+		{"id":"1-0","category":"mining","event":"mining.started","device_code":"A1B2C3D4","payload":{"resource_type":"carbon","site":"SOL-BELT-1-SITE-3"},"created_at":"2026-12-28T11:00:00Z"},
+		{"id":"2-0","category":"travel","event":"travel.departed","device_code":"F54FA154","payload":{"destination":"SOL-BELT-1"},"created_at":"2026-12-28T12:00:00.123456"}]}`,
+	"/v1/replicants/57F0F6C8/stars": `{"stars":[{"designation":"SOL","explored":false,"position":{"x":0,"y":0,"z":0}},{"designation":"PORRAMA","explored":true,"position":{"x":10,"y":-5,"z":2}}]}`,
+	"/v1/tutorials":                 `{"tutorials":[{"name":"Exploration","order":2,"completed":false},{"name":"Bootstrap","order":1,"completed":true}]}`,
+}
+
+type fakeAPI struct {
+	srv    *httptest.Server
+	calls  atomic.Int64
+	status atomic.Int64
+}
+
+func newFakeAPI(t *testing.T) *fakeAPI {
+	f := &fakeAPI{}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer tok" || r.Method != http.MethodGet {
+			t.Errorf("bad request %s auth=%q", r.Method, r.Header.Get("Authorization"))
+		}
+		if s := f.status.Load(); s != 0 {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(int(s))
+			_, _ = w.Write([]byte(`{"error":"nope"}`))
+			return
+		}
+		body, ok := fixtures[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func newFeed(t *testing.T, api *fakeAPI, now *time.Time) *Feed {
+	client := &replicant.Client{BaseURL: api.srv.URL, HTTP: api.srv.Client()}
+	clock := func() time.Time { return *now }
+	f := New(client, "tok", localstate.NewCache(t.TempDir(), clock), clock)
+	f.limit = rate.NewLimiter(rate.Inf, 0)
+	f.once.Do(func() {}) // tests drive Refresh themselves; never start the background loop
+	return f
+}
+
+func TestMapsAPIIntoSnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 30, 0, time.UTC)
+	f := newFeed(t, newFakeAPI(t), &now)
+	f.Refresh(context.Background())
+	s := f.Snapshot(now)
+
+	if s.Sync.LastError != "" || !s.Sync.Connected || s.Sync.Source != "local" {
+		t.Fatalf("sync = %+v", s.Sync)
+	}
+	r := s.Replicants[0]
+	if r.Code != "57F0F6C8" || r.Activity != game.Traveling || r.Hull != 0.8 || r.Energy != game.Unknown {
+		t.Fatalf("replicant = %+v", r)
+	}
+	if r.Task == nil || r.Task.Progress(now) != 0.5 {
+		t.Fatalf("travel task = %+v", r.Task)
+	}
+	if len(r.Devices) != 1 || r.Devices[0].Activity != game.Mining || r.Devices[0].Resource != "carbon" {
+		t.Fatalf("devices should exclude the hosting vessel: %+v", r.Devices)
+	}
+	if s.Inventory["carbon"] != 30 || s.Inventory["structural"] != 100 {
+		t.Fatalf("inventory = %v", s.Inventory)
+	}
+	if s.Events[0].ID != "2-0" || !strings.Contains(s.Events[1].Summary, "resource_type=carbon") {
+		t.Fatalf("events = %+v", s.Events)
+	}
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	if len(s.Stars) != 2 || !s.Stars[0].Visited || !near(s.Stars[0].X, 0.05) || !near(s.Stars[1].X, 0.95) || !near(s.Stars[0].Y, 0.95) {
+		t.Fatalf("stars = %+v", s.Stars)
+	}
+	if s.Objectives[0].Title != "Bootstrap" || !s.Objectives[0].Done {
+		t.Fatalf("objectives = %+v", s.Objectives)
+	}
+}
+
+func TestCacheAvoidsCallsWithinTTL(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	api := newFakeAPI(t)
+	f := newFeed(t, api, &now)
+	f.Refresh(context.Background())
+	first := api.calls.Load()
+	if first != 7 {
+		t.Fatalf("first refresh made %d calls, want 7", first)
+	}
+	now = now.Add(5 * time.Second)
+	f.Refresh(context.Background())
+	if api.calls.Load() != first {
+		t.Fatalf("refresh within TTL made %d extra calls", api.calls.Load()-first)
+	}
+	now = now.Add(20 * time.Second)
+	f.Refresh(context.Background())
+	if extra := api.calls.Load() - first; extra != 2 {
+		t.Fatalf("after 25s want only replicant and events refetched, got %d calls", extra)
+	}
+	s := f.Snapshot(now)
+	if s.Sync.CacheHits == 0 || s.Sync.APICalls != 9 || s.Sync.RateUsed != 9 {
+		t.Fatalf("sync = %+v", s.Sync)
+	}
+}
+
+func TestErrorsKeepLastKnownState(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	api := newFakeAPI(t)
+	f := newFeed(t, api, &now)
+	f.Refresh(context.Background())
+	api.status.Store(500)
+	now = now.Add(time.Hour)
+	f.Refresh(context.Background())
+	s := f.Snapshot(now)
+	if s.Sync.Connected || s.Sync.LastError == "" {
+		t.Fatal("an API error should mark the link down")
+	}
+	if len(s.Replicants) != 1 || s.Inventory["carbon"] != 30 {
+		t.Fatal("stale cached data should still be shown")
+	}
+}
+
+func TestRateLimitPausesFetching(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	api := newFakeAPI(t)
+	api.status.Store(429)
+	f := newFeed(t, api, &now)
+	f.Refresh(context.Background())
+	after429 := api.calls.Load()
+	now = now.Add(10 * time.Second)
+	f.Refresh(context.Background())
+	if api.calls.Load() != after429 {
+		t.Fatal("no calls should be made while paused by Retry-After")
+	}
+	if !strings.Contains(f.Snapshot(now).Sync.LastError, "rate limited") {
+		t.Fatal("pause should be visible")
+	}
+	api.status.Store(0)
+	now = now.Add(30 * time.Second)
+	f.Refresh(context.Background())
+	if api.calls.Load() == after429 {
+		t.Fatal("fetching should resume after Retry-After")
+	}
+}
+
+func TestRemoteReadsBobdSnapshot(t *testing.T) {
+	up := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up || r.URL.Path != SnapshotPath {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(game.Snapshot{Account: "bob", Replicants: []game.Replicant{{Code: "57F0F6C8"}}})
+	}))
+	defer srv.Close()
+	r := NewRemote(srv.URL+"/", time.Now)
+	r.Refresh(context.Background())
+	s := r.snap
+	if !s.Sync.Connected || s.Sync.Source != "bobd" || s.Replicants[0].Code != "57F0F6C8" {
+		t.Fatalf("snapshot = %+v", s)
+	}
+	up = false
+	r.Refresh(context.Background())
+	if r.snap.Sync.Connected || len(r.snap.Replicants) != 1 {
+		t.Fatal("bobd down should keep the last snapshot and mark the link down")
+	}
+}
+
+func TestCloseWithoutStart(t *testing.T) {
+	now := time.Now()
+	if err := newFeed(t, newFakeAPI(t), &now).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewRemote("http://127.0.0.1:1", time.Now).Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackgroundLoopStartsAndStops(t *testing.T) {
+	api := newFakeAPI(t)
+	client := &replicant.Client{BaseURL: api.srv.URL, HTTP: api.srv.Client()}
+	f := New(client, "tok", localstate.NewCache(t.TempDir(), time.Now), time.Now)
+	f.limit = rate.NewLimiter(rate.Inf, 0)
+	f.Snapshot(time.Now())
+	deadline := time.Now().Add(2 * time.Second)
+	for api.calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := f.Close(); err != nil || api.calls.Load() == 0 {
+		t.Fatalf("loop never fetched (calls=%d, err=%v)", api.calls.Load(), err)
+	}
+	stopped := api.calls.Load()
+	time.Sleep(50 * time.Millisecond)
+	if api.calls.Load() != stopped {
+		t.Fatal("loop kept fetching after Close")
+	}
+}

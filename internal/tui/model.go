@@ -2,6 +2,8 @@
 package tui
 
 import (
+	"io"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -17,9 +19,18 @@ const (
 	tickEvery = 250 * time.Millisecond
 )
 
-// Feed supplies fleet state; today the mock, later the bobd client.
+// Feed supplies fleet state without blocking: the mock, the live API, or bobd.
 type Feed interface {
 	Snapshot(now time.Time) game.Snapshot
+}
+
+// Sources builds the feed for a setting and token; it is called again whenever either changes.
+type Sources func(cfg localstate.Config, token string) Feed
+
+// ConfigStore persists user settings such as the data source.
+type ConfigStore interface {
+	Load() (localstate.Config, error)
+	Save(localstate.Config) error
 }
 
 // ProfileStore persists the non-secret account facts.
@@ -28,12 +39,14 @@ type ProfileStore interface {
 	Save(localstate.Profile) error
 }
 
-// Local is the on-disk state: profile in StateDir, cache in CacheDir.
+// Local is the on-disk state: settings in ConfigDir, profile in StateDir, cache in CacheDir.
 type Local struct {
-	StateDir string
-	CacheDir string
-	Profiles ProfileStore
-	Cache    *localstate.Cache
+	ConfigDir string
+	Configs   ConfigStore
+	StateDir  string
+	CacheDir  string
+	Profiles  ProfileStore
+	Cache     *localstate.Cache
 }
 
 // KeyStore persists the API token outside the repo and outside config files.
@@ -62,6 +75,8 @@ type tickMsg time.Time
 
 type Model struct {
 	feed     Feed
+	sources  Sources
+	cfg      localstate.Config
 	keys     KeyStore
 	accounts Accounts
 	local    Local
@@ -94,27 +109,57 @@ type Model struct {
 }
 
 // New builds the model; themeDir is the Omarchy state dir, or "" to keep the built-in palette.
-func New(feed Feed, keys KeyStore, accounts Accounts, local Local, clock func() time.Time, themeDir string) *Model {
+func New(sources Sources, keys KeyStore, accounts Accounts, local Local, clock func() time.Time, themeDir string) *Model {
 	usePalette(ResolvePalette(themeDir))
 	in := textinput.New()
 	in.Placeholder = "paste your Replicant Space API token"
 	in.EchoMode = textinput.EchoPassword
 	in.EchoCharacter = '•'
 	in.CharLimit = 256
-	m := &Model{feed: feed, keys: keys, accounts: accounts, local: local, clock: clock, input: in, themeDir: themeDir}
+	m := &Model{sources: sources, keys: keys, accounts: accounts, local: local, clock: clock, input: in, themeDir: themeDir}
 	m.now = clock()
-	m.snap = feed.Snapshot(m.now)
-	m.loadToken()
+	m.cfg, _ = local.Configs.Load()
 	m.profile, _ = local.Profiles.Load()
+	m.loadToken()
 	return m
 }
 
+// loadToken rereads the keyring and swaps the feed when the token changed.
 func (m *Model) loadToken() {
 	t, err := m.keys.Load()
+	changed := m.feed == nil || t != m.token
 	m.token, m.keyErr = t, ""
 	if err != nil && t == "" {
 		m.keyErr = err.Error()
 	}
+	if changed {
+		m.switchFeed()
+	}
+}
+
+func (m *Model) switchFeed() {
+	m.Close()
+	m.feed = m.sources(m.cfg, m.token)
+	m.snap = m.feed.Snapshot(m.now)
+	m.sel, m.starSel, m.commsAt = 0, 0, 0
+}
+
+// Close stops the current feed's background work, if it has any.
+func (m *Model) Close() {
+	if c, ok := m.feed.(io.Closer); ok {
+		_ = c.Close()
+	}
+}
+
+func (m *Model) toggleSource() {
+	if m.cfg.Source == localstate.SourceBobd {
+		m.cfg.Source = localstate.SourceLocal
+	} else {
+		m.cfg.Source = localstate.SourceBobd
+	}
+	err := m.local.Configs.Save(m.cfg)
+	m.switchFeed()
+	m.flash(err, "Data source: "+strings.ToUpper(m.cfg.Source))
 }
 
 func tick() tea.Cmd {
@@ -193,6 +238,10 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 			m.editing = true
 			m.input.SetValue("")
 			return m.input.Focus()
+		}
+	case "s":
+		if m.tab == tabUplink {
+			m.toggleSource()
 		}
 	case "r":
 		if m.tab == tabUplink {

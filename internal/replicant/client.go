@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -91,6 +92,14 @@ func (c *Client) Me(ctx context.Context, token string) (Me, error) {
 	return out, c.doAuth(ctx, http.MethodGet, "/v1/accounts/me", strings.TrimSpace(token), nil, &out)
 }
 
+// Get is an authenticated read; reads are the only calls the live feed makes.
+func (c *Client) Get(ctx context.Context, token, path string, query url.Values, out any) error {
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	return c.doAuth(ctx, http.MethodGet, path, strings.TrimSpace(token), nil, out)
+}
+
 // IsStatus reports whether err is an API error with one of the given HTTP statuses.
 func IsStatus(err error, codes ...int) bool {
 	var ae *APIError
@@ -123,8 +132,9 @@ func VerificationToken(s string) string {
 
 // APIError carries the status and the {"error": ...} message the API returns.
 type APIError struct {
-	Status  int
-	Message string
+	Status     int
+	Message    string
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -175,10 +185,12 @@ func (c *Client) doAuth(ctx context.Context, method, path, token string, in, out
 		if msg == "" {
 			msg = e.Status
 		}
-		if ra := res.Header.Get("Retry-After"); res.StatusCode == http.StatusTooManyRequests && ra != "" {
-			msg += ", retry after " + ra + "s"
+		ae := &APIError{Status: res.StatusCode, Message: msg}
+		if secs, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && res.StatusCode == http.StatusTooManyRequests {
+			ae.RetryAfter = time.Duration(secs) * time.Second
+			ae.Message += fmt.Sprintf(", retry after %ds", secs)
 		}
-		return &APIError{Status: res.StatusCode, Message: msg}
+		return ae
 	}
 	return json.NewDecoder(res.Body).Decode(out)
 }
