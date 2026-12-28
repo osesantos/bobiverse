@@ -418,3 +418,48 @@ func TestPopupPrefillsFromProfile(t *testing.T) {
 		t.Fatal("popup should prefill email and name from the profile")
 	}
 }
+
+func paste(m *Model, s string) { m.Update(tea.PasteMsg{Content: s}) }
+
+func TestPasteIntoVerifyField(t *testing.T) {
+	keys := &memKeys{}
+	m := newModel(t, keys)
+	registerBob(m)
+	paste(m, "https://api.replicant.space/v1/accounts/verify/abc")
+	if got := m.acct.inputs[0].Value(); got != "https://api.replicant.space/v1/accounts/verify/abc" {
+		t.Fatalf("pasted value = %q", got)
+	}
+	send(m, "enter")
+	if keys.token != "stub-token-1234" {
+		t.Fatal("pasted link did not verify")
+	}
+}
+
+func TestPasteIntoRequestFields(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "5", "r", "tab")
+	paste(m, "bob@example.com")
+	if m.acct.value("Email") != "bob@example.com" {
+		t.Fatalf("email = %q", m.acct.value("Email"))
+	}
+}
+
+func TestPasteIgnoredOnToggle(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "5", "r")
+	paste(m, "junk")
+	if m.acct.value("Email") != "" {
+		t.Fatal("paste on the toggle row should go nowhere")
+	}
+}
+
+func TestPasteTokenDirectly(t *testing.T) {
+	keys := &memKeys{}
+	m := newModel(t, keys)
+	press(m, "5", "enter")
+	paste(m, "fake-token-pasted-5678")
+	press(m, "enter")
+	if keys.token != "fake-token-pasted-5678" {
+		t.Fatalf("token = %q", keys.token)
+	}
+}

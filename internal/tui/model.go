@@ -139,6 +139,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tick()
 	case accountRequestedMsg, accountVerifiedMsg:
 		return m, m.accountResult(msg)
+	case tea.PasteMsg:
+		return m, m.paste(msg)
 	case tea.KeyPressMsg:
 		if m.acct != nil {
 			return m, m.updateAccount(msg)
@@ -208,6 +210,21 @@ func (m *Model) move(d int) {
 }
 
 func clamp(i, n int) int { return min(max(i, 0), max(n-1, 0)) }
+
+// paste routes bracketed-paste text, which Bubble Tea v2 sends apart from key presses, to the focused input.
+func (m *Model) paste(msg tea.PasteMsg) tea.Cmd {
+	var cmd tea.Cmd
+	switch {
+	case m.acct != nil:
+		f := m.acct
+		if i := f.focus - f.fieldOffset(); !f.busy && i >= 0 {
+			f.inputs[i], cmd = f.inputs[i].Update(msg)
+		}
+	case m.editing:
+		m.input, cmd = m.input.Update(msg)
+	}
+	return cmd
+}
 
 func (m *Model) updateInput(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
