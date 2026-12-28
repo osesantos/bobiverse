@@ -225,3 +225,23 @@ func TestBackgroundLoopStartsAndStops(t *testing.T) {
 		t.Fatal("loop kept fetching after Close")
 	}
 }
+
+func TestMessageEventsReadAsText(t *testing.T) {
+	p := map[string]any{"title": "Welcome, replicant", "body": "Line one.\nLine two is longer.", "from": "Bill"}
+	if got := summary(p); got != "Welcome, replicant" {
+		t.Fatalf("summary = %q", got)
+	}
+	d := detail("", "", "", p)
+	if strings.Contains(d, "body=") || strings.Contains(d, `\n`) || !strings.Contains(d, "Line one.\nLine two is longer.") {
+		t.Fatalf("body should be plain text with real line breaks:\n%s", d)
+	}
+	if !strings.HasPrefix(d, "Welcome, replicant") || !strings.Contains(d, `"from": "Bill"`) || strings.Contains(d, `"title"`) {
+		t.Fatalf("title first, leftovers as JSON, no duplicated text fields:\n%s", d)
+	}
+	if got := summary(map[string]any{"body": "First line\nsecond"}); got != "First line" {
+		t.Fatalf("without a title the summary is the first body line, got %q", got)
+	}
+	if got := summary(map[string]any{"resource_type": "carbon"}); got != "resource_type=carbon" {
+		t.Fatalf("non-text payloads keep key=value, got %q", got)
+	}
+}

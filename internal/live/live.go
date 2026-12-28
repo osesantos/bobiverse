@@ -436,7 +436,31 @@ func normalise(v float64) float64 {
 	return min(max(v, 0), 1)
 }
 
+// Text fields carry prose; headings are shown before bodies.
+var (
+	headingFields = []string{"title", "subject"}
+	bodyFields    = []string{"body", "message", "text", "content"}
+)
+
+// textField returns the first non-empty string among keys.
+func textField(p map[string]any, keys []string) string {
+	for _, k := range keys {
+		if v, ok := p[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// summary is the one-line form for the COMMS list: a heading, else the first body line, else key=value pairs.
 func summary(p map[string]any) string {
+	if h := textField(p, headingFields); h != "" {
+		return h
+	}
+	if b := textField(p, bodyFields); b != "" {
+		line, _, _ := strings.Cut(b, "\n")
+		return line
+	}
 	keys := make([]string, 0, len(p))
 	for k := range p {
 		keys = append(keys, k)
@@ -454,19 +478,36 @@ func summary(p map[string]any) string {
 	return strings.Join(parts, " ")
 }
 
-// detail is the full event for the popup: where it happened, then the whole payload as indented JSON.
+// detail is the full event for the popup: heading and body as text, where it happened, then any other fields as JSON.
 func detail(replicantCode, star, location string, payload map[string]any) string {
-	var b strings.Builder
+	var sections []string
+	if h := textField(payload, headingFields); h != "" {
+		sections = append(sections, h)
+	}
+	if b := textField(payload, bodyFields); b != "" {
+		sections = append(sections, b)
+	}
+	var where strings.Builder
 	for _, kv := range [][2]string{{"replicant", replicantCode}, {"star", star}, {"location", location}} {
 		if kv[1] != "" {
-			fmt.Fprintf(&b, "%-9s %s\n", kv[0], kv[1])
+			fmt.Fprintf(&where, "%-9s %s\n", kv[0], kv[1])
 		}
 	}
-	if len(payload) > 0 {
-		js, _ := json.MarshalIndent(payload, "", "  ")
-		fmt.Fprintf(&b, "\npayload\n%s", js)
+	if where.Len() > 0 {
+		sections = append(sections, strings.TrimRight(where.String(), "\n"))
 	}
-	return strings.TrimRight(b.String(), "\n")
+	rest := map[string]any{}
+	for k, v := range payload {
+		if s, ok := v.(string); ok && (slices.Contains(headingFields, k) || slices.Contains(bodyFields, k)) && strings.TrimSpace(s) != "" {
+			continue
+		}
+		rest[k] = v
+	}
+	if len(rest) > 0 {
+		js, _ := json.MarshalIndent(rest, "", "  ")
+		sections = append(sections, "payload\n"+string(js))
+	}
+	return strings.Join(sections, "\n\n")
 }
 
 func first(vals ...string) string {
