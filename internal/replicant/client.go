@@ -1,0 +1,145 @@
+// Package replicant is the client for the Replicant Space HTTP API.
+package replicant
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const DefaultBaseURL = "https://api.replicant.space"
+
+// Client calls the API; account calls are never retried because none of them is idempotent.
+type Client struct {
+	BaseURL string
+	HTTP    *http.Client
+}
+
+func New() *Client {
+	return &Client{BaseURL: DefaultBaseURL, HTTP: &http.Client{Timeout: 15 * time.Second}}
+}
+
+type Verification struct {
+	Token         string
+	ReplicantName string
+	ReplicantCode string
+}
+
+// Register creates an account; the server emails a verification link.
+func (c *Client) Register(ctx context.Context, email, name, timezone string) (string, error) {
+	body := map[string]string{"email": email, "name": name}
+	if timezone != "" {
+		body["timezone"] = timezone
+	}
+	var out struct{ Message string }
+	return out.Message, c.do(ctx, http.MethodPost, "/v1/accounts", body, &out)
+}
+
+// Recover emails a new verification link; verifying it invalidates the old token.
+func (c *Client) Recover(ctx context.Context, email string) (string, error) {
+	var out struct{ Message string }
+	return out.Message, c.do(ctx, http.MethodPost, "/v1/accounts/recover", map[string]string{"email": email}, &out)
+}
+
+// Verify exchanges the emailed verification token (or the whole link) for the API token.
+func (c *Client) Verify(ctx context.Context, linkOrToken string) (Verification, error) {
+	tok := VerificationToken(linkOrToken)
+	if tok == "" {
+		return Verification{}, errors.New("verification link is empty")
+	}
+	var out struct {
+		APIToken  string `json:"api_token"`
+		Replicant *struct {
+			Name string `json:"name"`
+			Code string `json:"replicant_code"`
+		} `json:"replicant"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/accounts/verify/"+url.PathEscape(tok), nil, &out); err != nil {
+		return Verification{}, err
+	}
+	if out.APIToken == "" {
+		return Verification{}, errors.New("verification succeeded but returned no api token")
+	}
+	v := Verification{Token: out.APIToken}
+	if out.Replicant != nil {
+		v.ReplicantName, v.ReplicantCode = out.Replicant.Name, out.Replicant.Code
+	}
+	return v, nil
+}
+
+// VerificationToken takes a ?token= value or the last path segment of a pasted link, or the input as-is.
+func VerificationToken(s string) string {
+	s = strings.TrimSpace(s)
+	if u, err := url.Parse(s); err == nil && u.Host != "" {
+		if t := u.Query().Get("token"); t != "" {
+			return t
+		}
+		s = u.Path
+	}
+	s = strings.TrimRight(s, "/")
+	if i := strings.LastIndex(s, "/"); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
+}
+
+// APIError carries the status and the {"error": ...} message the API returns.
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("replicant space: HTTP %d", e.Status)
+	}
+	return fmt.Sprintf("replicant space: %s (HTTP %d)", e.Message, e.Status)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	var body *bytes.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	} else {
+		body = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		var e struct {
+			Error  string `json:"error"`
+			Status string `json:"status"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&e)
+		msg := e.Error
+		if msg == "" {
+			msg = e.Status
+		}
+		if ra := res.Header.Get("Retry-After"); res.StatusCode == http.StatusTooManyRequests && ra != "" {
+			msg += ", retry after " + ra + "s"
+		}
+		return &APIError{Status: res.StatusCode, Message: msg}
+	}
+	return json.NewDecoder(res.Body).Decode(out)
+}

@@ -32,6 +32,8 @@ make run     # bobctl on simulated (mock) data
 make test
 ```
 
+Tests never reach the real API: a `TestMain` guard blocks every non-loopback request.
+
 The terminal must be at least 100×28.
 
 ## Stations
@@ -48,10 +50,23 @@ Navigate with `tab`/`h`/`l`, select with `j`/`k`, and quit with `q`.
 
 ## API token
 
-On UPLINK, press `enter`, paste the token, and press `enter` again.
-The token is stored in the OS keyring (Secret Service, service `bobiverse`).
-It never goes to disk, config or git.
-On screen it is masked to the last four characters. Press `d` to delete it.
+On UPLINK, press `r` to open the account popup.
+A toggle at the top switches between two forms:
+
+| Mode | Fields | API call |
+|---|---|---|
+| **Create account** | email, name, timezone (pre-filled from your system) | `POST /v1/accounts` |
+| **Rotate token** | email | `POST /v1/accounts/recover` |
+
+Both send you an email. Paste the link from it into the popup.
+bobctl calls `GET /v1/accounts/verify/{token}` and stores the API token in the OS keyring.
+The token never shows on screen.
+Rotating invalidates the old token once you verify.
+
+Already have a token? Press `enter` on UPLINK to paste it. Press `d` to delete it.
+
+The keyring entry is Secret Service, service `bobiverse`.
+The token never goes to disk, config or git.
 
 ## Theme
 
@@ -72,6 +87,7 @@ Live data will come from `bobd` (see the milestone 1 plan).
 | `cmd/bobctl` | Entry point |
 | `internal/game` | Read-only fleet model the clients render |
 | `internal/mock` | Deterministic simulated universe |
+| `internal/replicant` | Replicant Space API client (account calls for now) |
 | `internal/secret` | API token in the OS keyring |
 | `internal/tui` | Bubble Tea v2 views and the Omarchy-aware theme |
 | `assets/` | Icon and desktop entry used by `make install` |

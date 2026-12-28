@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/osesantos/bobiverse/internal/mock"
+	"github.com/osesantos/bobiverse/internal/replicant"
 	"github.com/osesantos/bobiverse/internal/secret"
 	"github.com/osesantos/bobiverse/internal/tui"
 )
@@ -21,7 +22,7 @@ func (keyring) Delete() error         { return secret.Delete() }
 
 func main() {
 	feed := mock.New(uint64(time.Now().UnixNano()), time.Now())
-	if _, err := tea.NewProgram(tui.New(feed, keyring{}, time.Now, tui.OmarchyDir())).Run(); err != nil {
+	if _, err := tea.NewProgram(tui.New(feed, keyring{}, replicant.New(), time.Now, tui.OmarchyDir())).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "bobctl:", err)
 		os.Exit(1)
 	}

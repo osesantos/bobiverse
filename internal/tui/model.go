@@ -46,9 +46,10 @@ var commsFilters = []string{"all", "system", "travel", "mining", "print", "scan"
 type tickMsg time.Time
 
 type Model struct {
-	feed  Feed
-	keys  KeyStore
-	clock func() time.Time
+	feed     Feed
+	keys     KeyStore
+	accounts Accounts
+	clock    func() time.Time
 
 	themeDir string
 	themes   <-chan struct{}
@@ -69,19 +70,20 @@ type Model struct {
 	input         textinput.Model
 	editing       bool
 	confirmDelete bool
+	acct          *accountForm
 	status        string
 	statusUntil   time.Time
 }
 
 // New builds the model; themeDir is the Omarchy state dir, or "" to keep the built-in palette.
-func New(feed Feed, keys KeyStore, clock func() time.Time, themeDir string) *Model {
+func New(feed Feed, keys KeyStore, accounts Accounts, clock func() time.Time, themeDir string) *Model {
 	usePalette(ResolvePalette(themeDir))
 	in := textinput.New()
 	in.Placeholder = "paste your Replicant Space API token"
 	in.EchoMode = textinput.EchoPassword
 	in.EchoCharacter = '•'
 	in.CharLimit = 256
-	m := &Model{feed: feed, keys: keys, clock: clock, input: in, themeDir: themeDir}
+	m := &Model{feed: feed, keys: keys, accounts: accounts, clock: clock, input: in, themeDir: themeDir}
 	m.now = clock()
 	m.snap = feed.Snapshot(m.now)
 	m.loadToken()
@@ -117,7 +119,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		m.snap = m.feed.Snapshot(m.now)
 		return m, tick()
+	case accountRequestedMsg, accountVerifiedMsg:
+		return m, m.accountResult(msg)
 	case tea.KeyPressMsg:
+		if m.acct != nil {
+			return m, m.updateAccount(msg)
+		}
 		if m.editing {
 			return m, m.updateInput(msg)
 		}
@@ -158,6 +165,10 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 			m.editing = true
 			m.input.SetValue("")
 			return m.input.Focus()
+		}
+	case "r":
+		if m.tab == tabUplink {
+			return m.openAccount()
 		}
 	case "d":
 		if m.tab == tabUplink && m.token != "" {

@@ -105,6 +105,8 @@ func (m *Model) footer() string {
 	}
 	hints := [][2]string{{"1-5", "station"}, {"tab", "next"}, {"j/k", "select"}}
 	switch {
+	case m.acct != nil:
+		hints = [][2]string{{"tab", "next field"}, {"←/→", "create/rotate"}, {"enter", "send"}, {"esc", "close"}}
 	case m.editing:
 		hints = [][2]string{{"enter", "store in keyring"}, {"esc", "cancel"}}
 	case m.confirmDelete:
@@ -112,7 +114,7 @@ func (m *Model) footer() string {
 	case m.tab == tabComms:
 		hints = append(hints, [2]string{"f", "filter"})
 	case m.tab == tabUplink:
-		hints = append(hints, [2]string{"enter", "set token"}, [2]string{"d", "delete token"})
+		hints = append(hints, [2]string{"r", "register/rotate"}, [2]string{"enter", "paste token"}, [2]string{"d", "delete token"})
 	}
 	hints = append(hints, [2]string{"q", "quit"})
 	parts := make([]string, len(hints))
@@ -392,8 +394,11 @@ func (m *Model) commsView(h int) string {
 // ── UPLINK ────────────────────────────────────────────────────────────
 
 func (m *Model) uplinkView(h int) string {
+	if m.acct != nil {
+		return m.accountOverlay(h)
+	}
 	s := m.snap.Sync
-	tokenLine := sBad.Render("✘ not set") + sMuted.Render("  — press enter to add one")
+	tokenLine := sBad.Render("✘ not set") + sMuted.Render("  — press r to register, or enter to paste one")
 	if m.token != "" {
 		tokenLine = sGood.Render("✔ stored in OS keyring  ") + sMuted.Render(secret.Mask(m.token))
 	}
@@ -416,7 +421,7 @@ func (m *Model) uplinkView(h int) string {
 	case m.confirmDelete:
 		lines = append(lines, sBad.Render("Delete the stored token? [y/N]"))
 	default:
-		lines = append(lines, sKey.Render("enter")+sMuted.Render(" set or replace token   ")+sKey.Render("d")+sMuted.Render(" delete token"))
+		lines = append(lines, sKey.Render("r")+sMuted.Render(" register or rotate   ")+sKey.Render("enter")+sMuted.Render(" paste a token   ")+sKey.Render("d")+sMuted.Render(" delete"))
 	}
 	lines = append(lines, "", "",
 		sBold.Render("SYNC TELEMETRY"),

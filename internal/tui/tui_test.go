@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/osesantos/bobiverse/internal/mock"
+	"github.com/osesantos/bobiverse/internal/replicant"
 )
 
 type memKeys struct{ token string }
@@ -27,10 +29,57 @@ func (k *memKeys) Load() (string, error) {
 func (k *memKeys) Save(t string) error { k.token = strings.TrimSpace(t); return nil }
 func (k *memKeys) Delete() error       { k.token = ""; return nil }
 
+// stubAccounts is an in-memory Accounts; it never touches the network.
+type stubAccounts struct {
+	calls []string
+	err   error
+}
+
+func (a *stubAccounts) Register(_ context.Context, email, name, tz string) (string, error) {
+	a.calls = append(a.calls, "register "+email+" "+name+" "+tz)
+	return "Verification email sent.", a.err
+}
+
+func (a *stubAccounts) Recover(_ context.Context, email string) (string, error) {
+	a.calls = append(a.calls, "recover "+email)
+	return "If that email exists, a verification link has been sent", a.err
+}
+
+func (a *stubAccounts) Verify(_ context.Context, link string) (replicant.Verification, error) {
+	a.calls = append(a.calls, "verify "+replicant.VerificationToken(link))
+	return replicant.Verification{Token: "stub-token-1234", ReplicantName: "bob-1", ReplicantCode: "C2AF4A82"}, a.err
+}
+
+// send types each key, then runs a pending account request synchronously, the way Bubble Tea would.
+func send(m *Model, keys ...string) {
+	for _, k := range keys {
+		var msg tea.KeyPressMsg
+		switch k {
+		case "enter":
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+		case "tab":
+			msg = tea.KeyPressMsg{Code: tea.KeyTab}
+		case "right":
+			msg = tea.KeyPressMsg{Code: tea.KeyRight}
+		default:
+			r := []rune(k)[0]
+			msg = tea.KeyPressMsg{Code: r, Text: k}
+		}
+		_, cmd := m.Update(msg)
+		if m.acct != nil && m.acct.busy && cmd != nil {
+			m.Update(cmd())
+		}
+	}
+}
+
+func typeText(m *Model, s string) { send(m, strings.Split(s, "")...) }
+
 var t0 = time.Date(2026, 12, 28, 22, 0, 0, 0, time.UTC)
 
 func newModel(keys *memKeys) *Model {
-	m := New(mock.New(1, t0), keys, func() time.Time { return t0 }, "")
+	m := New(mock.New(1, t0), keys, &stubAccounts{}, func() time.Time { return t0 }, "")
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	return m
 }
@@ -175,7 +224,7 @@ func TestThemeSwitchRepaints(t *testing.T) {
 background = "#000000"
 foreground = "#ffffff"
 `)
-	m := New(mock.New(1, t0), &memKeys{}, func() time.Time { return t0 }, dir)
+	m := New(mock.New(1, t0), &memKeys{}, &stubAccounts{}, func() time.Time { return t0 }, dir)
 	if hexOf(pal.Primary) != "#111111" {
 		t.Fatal("startup palette not taken from Omarchy")
 	}
@@ -188,4 +237,99 @@ foreground = "#ffffff"
 		t.Fatal("theme switch did not repaint")
 	}
 	usePalette(Gruvbox)
+}
+
+func stub(m *Model) *stubAccounts { return m.accounts.(*stubAccounts) }
+
+func TestRegisterThenVerifyStoresToken(t *testing.T) {
+	keys := &memKeys{}
+	m := newModel(keys)
+	send(m, "5", "r")
+	if m.acct == nil || m.acct.mode != modeCreate {
+		t.Fatal("r without a token should open the popup in create mode")
+	}
+	if !strings.Contains(screen(m), "CREATE ACCOUNT") || !strings.Contains(screen(m), "Timezone") {
+		t.Fatal("create form not shown")
+	}
+	send(m, "tab")
+	typeText(m, "bob@example.com")
+	send(m, "tab")
+	typeText(m, "Bob")
+	send(m, "tab", "enter")
+	if got := stub(m).calls; len(got) != 1 || !strings.HasPrefix(got[0], "register bob@example.com Bob ") {
+		t.Fatalf("calls = %v", got)
+	}
+	if m.acct.stage != stageVerify || !strings.Contains(screen(m), "Verification link") {
+		t.Fatal("did not move to the verify stage")
+	}
+	typeText(m, "https://api.replicant.space/v1/accounts/verify/abc")
+	send(m, "enter")
+	if keys.token != "stub-token-1234" || m.acct != nil {
+		t.Fatalf("token %q stored, popup open %v", keys.token, m.acct != nil)
+	}
+	if out := screen(m); strings.Contains(out, "stub-token") || !strings.Contains(out, "C2AF4A82") {
+		t.Fatal("token must stay hidden, replicant code should show")
+	}
+}
+
+func TestToggleSwitchesToRotateForm(t *testing.T) {
+	m := newModel(&memKeys{})
+	send(m, "5", "r", "tab")
+	typeText(m, "bob@example.com")
+	send(m, "tab", "tab", "tab", "tab")
+	m.acct.focus = 0
+	send(m, "right")
+	if m.acct.mode != modeRotate || len(m.acct.inputs) != 1 {
+		t.Fatal("toggle did not switch to the rotate form")
+	}
+	if m.acct.value("Email") != "bob@example.com" {
+		t.Fatal("email should survive the toggle")
+	}
+	out := screen(m)
+	if strings.Contains(out, "Timezone") || !strings.Contains(out, "invalidates your current token") {
+		t.Fatal("rotate form should drop name/timezone and warn")
+	}
+	send(m, "tab", "enter")
+	if got := stub(m).calls; len(got) != 1 || got[0] != "recover bob@example.com" {
+		t.Fatalf("calls = %v", got)
+	}
+}
+
+func TestRotateIsDefaultWithToken(t *testing.T) {
+	m := newModel(&memKeys{token: "existing"})
+	send(m, "5", "r")
+	if m.acct.mode != modeRotate {
+		t.Fatal("with a stored token the popup should open on rotate")
+	}
+}
+
+func TestInvalidEmailNeverCallsAPI(t *testing.T) {
+	m := newModel(&memKeys{})
+	send(m, "5", "r", "tab")
+	typeText(m, "not-an-email")
+	send(m, "tab", "tab", "enter")
+	if len(stub(m).calls) != 0 || !strings.Contains(screen(m), "valid email") {
+		t.Fatal("validation should block the request")
+	}
+}
+
+func TestAPIErrorKeepsPopupOpen(t *testing.T) {
+	m := newModel(&memKeys{})
+	stub(m).err = errors.New("duplicate email")
+	send(m, "5", "r", "tab")
+	typeText(m, "bob@example.com")
+	send(m, "tab")
+	typeText(m, "Bob")
+	send(m, "tab", "enter")
+	if m.acct == nil || m.acct.stage != stageRequest || !strings.Contains(screen(m), "duplicate email") {
+		t.Fatal("an API error should show in the popup and stay on the request stage")
+	}
+}
+
+func TestEscClosesPopup(t *testing.T) {
+	m := newModel(&memKeys{})
+	send(m, "5", "r", "esc")
+	if m.acct != nil {
+		t.Fatal("esc should close the popup")
+	}
 }
