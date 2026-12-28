@@ -1,0 +1,432 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/secret"
+)
+
+func (m *Model) View() tea.View {
+	var out string
+	switch {
+	case m.w == 0:
+	case m.w < minWidth || m.h < minHeight:
+		out = lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center,
+			sWarn.Render(fmt.Sprintf("⚠ viewport too small — need %d×%d, have %d×%d", minWidth, minHeight, m.w, m.h)))
+	default:
+		bodyH := m.h - 3
+		out = strings.Join([]string{m.titlebar(), m.tabs(), m.body(bodyH), m.footer()}, "\n")
+	}
+	v := tea.NewView(out)
+	v.AltScreen = true
+	return v
+}
+
+func (m *Model) body(h int) string {
+	switch m.tab {
+	case tabFleet:
+		return m.fleetView(h)
+	case tabStarmap:
+		return m.starmapView(h)
+	case tabComms:
+		return m.commsView(h)
+	case tabUplink:
+		return m.uplinkView(h)
+	}
+	return m.bridgeView(h)
+}
+
+func (m *Model) blink() bool { return m.frame/2%2 == 0 }
+
+func (m *Model) alerts() []string {
+	var out []string
+	for _, r := range m.snap.Replicants {
+		if r.Hull < 0.35 {
+			out = append(out, r.Name+" hull critical")
+		}
+		if r.Energy < 0.25 {
+			out = append(out, r.Name+" energy low")
+		}
+	}
+	if len(m.snap.Events) > 0 && m.snap.Events[0].Name == "system.impact_warning" && m.now.Sub(m.snap.Events[0].CreatedAt).Seconds() < 30 {
+		out = append(out, "impact warning")
+	}
+	return out
+}
+
+func (m *Model) titlebar() string {
+	stardate := fmt.Sprintf(" stardate %d.%03d · %s ", m.now.Year(), m.now.YearDay(), m.now.Format("15:04:05"))
+	left := sBrand.Render("⬢ BOB-NET COMMAND") + sBar.Render(stardate)
+
+	s := m.snap.Sync
+	link := sGood.Render("◉ LINK")
+	if !s.Connected {
+		link = sBad.Render("○ NO LINK")
+	} else if !m.blink() {
+		link = fg(cAqua).Render("◎ LINK")
+	}
+	source := sMuted.Render(" " + strings.ToUpper(s.Source))
+	budget := fmt.Sprintf("  API %s %d/%d", gauge(1-float64(s.RateUsed)/float64(max(s.RateLimit, 1)), 6), s.RateUsed, s.RateLimit)
+	cache := fmt.Sprintf("  CACHE %s", levelStyle(s.HitRatio()).Render(pct(s.HitRatio())))
+	right := lipgloss.NewStyle().Background(cPanel).Render(link+source+sText.Render(budget+cache)) + sBar.Render(" ")
+	if a := m.alerts(); len(a) > 0 && m.blink() {
+		right = sAlert.Render(fmt.Sprintf("⚠ %d ALERT", len(a))) + right
+	}
+	pad := max(m.w-lipgloss.Width(left)-lipgloss.Width(right), 0)
+	return left + sBar.Render(strings.Repeat(" ", pad)) + right
+}
+
+func (m *Model) tabs() string {
+	var b strings.Builder
+	for i, n := range tabNames {
+		label := fmt.Sprintf("%d %s", i+1, n)
+		if tab(i) == m.tab {
+			b.WriteString(sTabOn.Render(label))
+		} else {
+			b.WriteString(sTabOff.Render(label))
+		}
+	}
+	return b.String()
+}
+
+func (m *Model) footer() string {
+	if m.status != "" && m.now.Before(m.statusUntil) {
+		st := sGood
+		if strings.HasPrefix(m.status, "✘") {
+			st = sBad
+		}
+		return sBar.Width(m.w).Render(" " + st.Render(m.status))
+	}
+	hints := [][2]string{{"1-5", "station"}, {"tab", "next"}, {"j/k", "select"}}
+	switch {
+	case m.editing:
+		hints = [][2]string{{"enter", "store in keyring"}, {"esc", "cancel"}}
+	case m.confirmDelete:
+		hints = [][2]string{{"y", "confirm delete"}, {"any", "cancel"}}
+	case m.tab == tabComms:
+		hints = append(hints, [2]string{"f", "filter"})
+	case m.tab == tabUplink:
+		hints = append(hints, [2]string{"enter", "set token"}, [2]string{"d", "delete token"})
+	}
+	hints = append(hints, [2]string{"q", "quit"})
+	parts := make([]string, len(hints))
+	for i, h := range hints {
+		parts[i] = sKey.Render(h[0]) + sMuted.Render(" "+h[1])
+	}
+	return sBar.Width(m.w).Render(" " + strings.Join(parts, "  "))
+}
+
+// ── BRIDGE ────────────────────────────────────────────────────────────
+
+func (m *Model) bridgeView(h int) string {
+	commsH := min(10, h/3)
+	topH := h - commsH
+	fleetW := 34
+	sideW := 36
+	midW := m.w - fleetW - sideW
+	cargoH := len(game.Resources) + 4
+	side := lipgloss.JoinVertical(lipgloss.Left,
+		panel("CARGO HOLD", m.cargo(sideW-4), sideW, cargoH, false),
+		panel("OBJECTIVES", m.objectives(), sideW, topH-cargoH, false))
+	top := lipgloss.JoinHorizontal(lipgloss.Top,
+		panel(fmt.Sprintf("FLEET · %d", len(m.snap.Replicants)), m.fleetList(), fleetW, topH, true),
+		panel(m.vesselTitle(), m.vessel(midW-4), midW, topH, false),
+		side)
+	return lipgloss.JoinVertical(lipgloss.Left, top, panel("COMMS · live", m.commsLines(m.snap.Events, commsH-2, -1), m.w, commsH, false))
+}
+
+func (m *Model) selected() (game.Replicant, bool) {
+	if len(m.snap.Replicants) == 0 {
+		return game.Replicant{}, false
+	}
+	return m.snap.Replicants[clamp(m.sel, len(m.snap.Replicants))], true
+}
+
+func (m *Model) fleetList() string {
+	var rows []string
+	for i, r := range m.snap.Replicants {
+		row := fmt.Sprintf("%s %-7s %-16s %s", activityGlyph(string(r.Activity)), r.Name, r.Star, levelStyle(r.Hull).Render("♥"))
+		if i == m.sel {
+			rows = append(rows, sSel.Render("▸ "+row))
+		} else {
+			rows = append(rows, "  "+row)
+		}
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (m *Model) vesselTitle() string {
+	r, ok := m.selected()
+	if !ok {
+		return "VESSEL"
+	}
+	return "VESSEL · " + strings.ToUpper(r.Name) + " · " + r.Code
+}
+
+func (m *Model) vessel(w int) string {
+	r, ok := m.selected()
+	if !ok {
+		return sMuted.Render("no replicants online")
+	}
+	barW := min(max(w-20, 10), 24)
+	lines := []string{
+		sBold.Render(strings.ToUpper(string(r.Activity))) + "  " + activityGlyph(string(r.Activity)),
+		"",
+		sMuted.Render("Location ") + " " + sInfo.Render(r.Location),
+		sMuted.Render("Hull     ") + " " + gauge(r.Hull, barW) + " " + pct(r.Hull),
+		sMuted.Render("Energy   ") + " " + gauge(r.Energy, barW) + " " + pct(r.Energy),
+		"",
+	}
+	if t := r.Task; t != nil {
+		p := t.Progress(m.now)
+		lines = append(lines,
+			sMuted.Render("Task     ")+" "+sText.Render(t.Label),
+			"          "+progress(p, barW, cPrimary)+" "+pct(p),
+			"          "+sPrimary.Render("T-"+eta(t.EndsAt.Sub(m.now))),
+			"")
+	}
+	lines = append(lines, sMuted.Render(fmt.Sprintf("Devices (%d)", len(r.Devices))))
+	for _, d := range r.Devices {
+		lines = append(lines, fmt.Sprintf("  %s %s %-14s %s", activityGlyph(string(d.Activity)), sText.Render(d.Code), d.Type, sMuted.Render(d.Resource)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) cargo(w int) string {
+	peak := 1
+	for _, v := range m.snap.Inventory {
+		peak = max(peak, v)
+	}
+	barW := max(w-18, 4)
+	var rows []string
+	for _, res := range game.Resources {
+		v := m.snap.Inventory[res]
+		rows = append(rows, fmt.Sprintf("%-10s %s %5d", res, progress(float64(v)/float64(peak), barW, cAqua), v))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (m *Model) objectives() string {
+	var rows []string
+	for _, o := range m.snap.Objectives {
+		if o.Done {
+			rows = append(rows, sGood.Render("✔ ")+sMuted.Render(o.Title))
+		} else {
+			rows = append(rows, sPrimary.Render("◇ ")+sText.Render(o.Title))
+		}
+	}
+	if a := m.alerts(); len(a) > 0 {
+		rows = append(rows, "", sBad.Render("ALERTS"))
+		for _, s := range a {
+			rows = append(rows, sWarn.Render("⚠ "+s))
+		}
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (m *Model) commsLines(events []game.Event, n, cursor int) string {
+	start := max(0, cursor-n+1)
+	var rows []string
+	for i := start; i < len(events) && len(rows) < n; i++ {
+		e := events[i]
+		st := categoryStyle(e.Category)
+		row := fmt.Sprintf("%s %s %s %s  %s", sMuted.Render(ago(m.now, e.CreatedAt)), st.Render("●"), st.Render(fmt.Sprintf("%-30s", e.Name)), sMuted.Render(e.DeviceCode), sText.Render(e.Summary))
+		switch {
+		case i == cursor:
+			row = sSel.Render("▸ ") + row
+		case cursor >= 0:
+			row = "  " + row
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return sMuted.Render("radio silence")
+	}
+	return strings.Join(rows, "\n")
+}
+
+// ── FLEET ─────────────────────────────────────────────────────────────
+
+func (m *Model) fleetView(h int) string {
+	tableH := len(m.snap.Replicants) + 4
+	var rows []string
+	rows = append(rows, sMuted.Render(fmt.Sprintf("  %-9s %-8s %-11s %-22s %-14s %-14s %s", "CODE", "NAME", "STATE", "LOCATION", "HULL", "ENERGY", "TASK")))
+	for i, r := range m.snap.Replicants {
+		task := sMuted.Render("—")
+		if r.Task != nil {
+			task = progress(r.Task.Progress(m.now), 10, cPrimary) + " T-" + eta(r.Task.EndsAt.Sub(m.now))
+		}
+		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gauge(r.Hull, 8), gauge(r.Energy, 8), task)
+		if i == m.sel {
+			row = sSel.Render("▸ ") + row
+		} else {
+			row = "  " + row
+		}
+		rows = append(rows, row)
+	}
+	r, _ := m.selected()
+	var dev []string
+	for _, d := range r.Devices {
+		dev = append(dev, fmt.Sprintf("%s %s  %-16s %-22s %s", activityGlyph(string(d.Activity)), d.Code, d.Type, d.Location, sMuted.Render(d.Resource)))
+	}
+	if len(dev) == 0 {
+		dev = []string{sMuted.Render("no deployed devices")}
+	}
+	return lipgloss.JoinVertical(lipgloss.Left,
+		panel("REPLICANTS", strings.Join(rows, "\n"), m.w, tableH, true),
+		panel("DEVICES · "+strings.ToUpper(r.Name), strings.Join(dev, "\n"), m.w, h-tableH, false))
+}
+
+// ── STARMAP ───────────────────────────────────────────────────────────
+
+func (m *Model) starmapView(h int) string {
+	sideW := 38
+	mapW := m.w - sideW
+	visited := visitedStars(m.snap)
+	var target string
+	if len(visited) > 0 {
+		target = visited[clamp(m.starSel, len(visited))].Designation
+	}
+	var side []string
+	explored := 0
+	for _, s := range m.snap.Stars {
+		if s.Explored {
+			explored++
+		}
+	}
+	side = append(side, sMuted.Render(fmt.Sprintf("Known %d · Explored %d", len(m.snap.Stars), explored)), "")
+	for i, s := range visited {
+		line := sPrimary.Render("◉ ") + s.Designation
+		if i == clamp(m.starSel, len(visited)) {
+			line = sSel.Render("▸ " + s.Designation)
+		}
+		side = append(side, line)
+		for _, r := range m.snap.Replicants {
+			if r.Star == s.Designation {
+				side = append(side, "    "+activityGlyph(string(r.Activity))+" "+r.Name+" "+sMuted.Render(r.Location))
+			}
+		}
+	}
+	side = append(side, "", sMuted.Render("◉ visited  ✦ explored  · uncharted  ▲ replicant"))
+	return lipgloss.JoinHorizontal(lipgloss.Top,
+		panel("GALACTIC MAP · local sector", m.starfield(mapW-4, h-2, target), mapW, h, true),
+		panel("SYSTEMS", strings.Join(side, "\n"), sideW, h, false))
+}
+
+// starfield projects star X/Y into a character grid; uncharted stars twinkle with the frame counter.
+func (m *Model) starfield(w, h int, target string) string {
+	grid := make([][]string, h)
+	for y := range grid {
+		grid[y] = slices.Repeat([]string{" "}, w)
+	}
+	occupied := map[string]bool{}
+	for _, r := range m.snap.Replicants {
+		occupied[r.Star] = true
+	}
+	for i, s := range m.snap.Stars {
+		x, y := int(s.X*float64(w-1)), int(s.Y*float64(h-1))
+		glyph := sMuted.Render("·")
+		switch {
+		case s.Visited:
+			glyph = sPrimary.Render("◉")
+		case s.Explored:
+			glyph = fg(cAqua).Render("✦")
+		case (m.frame/3+i)%7 == 0:
+			glyph = sText.Render("✧")
+		}
+		grid[y][x] = glyph
+		if occupied[s.Designation] && x+1 < w {
+			grid[y][x+1] = sInfo.Render("▲")
+		}
+		if !s.Visited {
+			continue
+		}
+		label := sMuted
+		if s.Designation == target {
+			label = sPrimary
+			if x > 0 && m.blink() {
+				grid[y][x-1] = sPrimary.Render("[")
+			}
+		}
+		for j, c := range s.Designation {
+			if x+2+j < w {
+				grid[y][x+2+j] = label.Render(string(c))
+			}
+		}
+	}
+	rows := make([]string, h)
+	for y, r := range grid {
+		rows[y] = strings.Join(r, "")
+	}
+	return strings.Join(rows, "\n")
+}
+
+// ── COMMS ─────────────────────────────────────────────────────────────
+
+func (m *Model) commsView(h int) string {
+	events := m.filteredEvents()
+	detailH := 7
+	title := fmt.Sprintf("COMMS LOG · filter: %s · %d events", commsFilters[m.commsScope], len(events))
+	detail := sMuted.Render("no event selected")
+	if len(events) > 0 {
+		e := events[clamp(m.commsAt, len(events))]
+		detail = strings.Join([]string{
+			categoryStyle(e.Category).Render(e.Name) + "  " + sMuted.Render(e.CreatedAt.Format("2006-01-02 15:04:05")),
+			sMuted.Render("id       ") + e.ID,
+			sMuted.Render("device   ") + e.DeviceCode,
+			sMuted.Render("category ") + e.Category,
+			sText.Render(e.Summary),
+		}, "\n")
+	}
+	return lipgloss.JoinVertical(lipgloss.Left,
+		panel(title, m.commsLines(events, h-detailH-2, clamp(m.commsAt, len(events))), m.w, h-detailH, true),
+		panel("TRANSMISSION", detail, m.w, detailH, false))
+}
+
+// ── UPLINK ────────────────────────────────────────────────────────────
+
+func (m *Model) uplinkView(h int) string {
+	s := m.snap.Sync
+	tokenLine := sBad.Render("✘ not set") + sMuted.Render("  — press enter to add one")
+	if m.token != "" {
+		tokenLine = sGood.Render("✔ stored in OS keyring  ") + sMuted.Render(secret.Mask(m.token))
+	}
+	if m.keyErr != "" && m.token == "" && !strings.Contains(m.keyErr, "no api token") {
+		tokenLine = sBad.Render("✘ keyring unavailable: " + m.keyErr)
+	}
+	lines := []string{
+		sBold.Render("REPLICANT SPACE UPLINK"),
+		"",
+		sMuted.Render("API token   ") + tokenLine,
+		sMuted.Render("Vault       ") + sText.Render("Secret Service keyring · service \"bobiverse\""),
+		sMuted.Render("Endpoint    ") + sText.Render("https://api.replicant.space/v1"),
+		sMuted.Render("Data source ") + sWarn.Render(strings.ToUpper(s.Source)) + sMuted.Render("  · live data arrives with bobd"),
+		sMuted.Render("Rate budget ") + sText.Render("120 reads/min · 60 actions/min per token"),
+		"",
+	}
+	switch {
+	case m.editing:
+		lines = append(lines, sPrimary.Render("Enter token ▸ ")+m.input.View(), "", sMuted.Render("The token is written to the keyring only. It never touches disk or git."))
+	case m.confirmDelete:
+		lines = append(lines, sBad.Render("Delete the stored token? [y/N]"))
+	default:
+		lines = append(lines, sKey.Render("enter")+sMuted.Render(" set or replace token   ")+sKey.Render("d")+sMuted.Render(" delete token"))
+	}
+	lines = append(lines, "", "",
+		sBold.Render("SYNC TELEMETRY"),
+		"",
+		sMuted.Render("Last sync     ")+sText.Render(ago(m.now, s.LastSync)+" ago"),
+		sMuted.Render("API calls     ")+sText.Render(fmt.Sprint(s.APICalls)),
+		sMuted.Render("Cache hits    ")+sText.Render(fmt.Sprintf("%d / %d  (%s)", s.CacheHits, s.CacheHits+s.CacheMisses, pct(s.HitRatio()))),
+		sMuted.Render("Events seen   ")+sText.Render(fmt.Sprint(s.EventsSeen)),
+		sMuted.Render("Stream cursor ")+sText.Render(s.StreamCursor),
+	)
+	w := min(m.w, 90)
+	return lipgloss.PlaceHorizontal(m.w, lipgloss.Center, panel("UPLINK", strings.Join(lines, "\n"), w, h, true))
+}

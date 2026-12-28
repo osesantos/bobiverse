@@ -1,0 +1,107 @@
+// Package game holds the read-only view of the fleet that clients render.
+package game
+
+import "time"
+
+// Resource names come from the Replicant Space docs; the list is not yet complete.
+var Resources = []string{"structural", "conductive", "carbon", "silicates", "rares"}
+
+type Activity string
+
+const (
+	Idle      Activity = "idle"
+	Traveling Activity = "traveling"
+	Mining    Activity = "mining"
+	Printing  Activity = "printing"
+	Scanning  Activity = "scanning"
+)
+
+// Task is a timed job with a known ETA, as travel and print responses report.
+type Task struct {
+	Label     string
+	StartedAt time.Time
+	EndsAt    time.Time
+}
+
+// Progress returns the fraction of the task done at now, clamped to [0, 1].
+func (t Task) Progress(now time.Time) float64 {
+	total := t.EndsAt.Sub(t.StartedAt)
+	if total <= 0 {
+		return 1
+	}
+	return min(max(float64(now.Sub(t.StartedAt))/float64(total), 0), 1)
+}
+
+type Device struct {
+	Code     string
+	Type     string
+	Location string
+	Activity Activity
+	Resource string
+}
+
+type Replicant struct {
+	Code     string
+	Name     string
+	Location string
+	Star     string
+	Activity Activity
+	Hull     float64
+	Energy   float64
+	Task     *Task
+	Devices  []Device
+}
+
+// Event mirrors the shared envelope of /v1/events and the SSE stream.
+type Event struct {
+	ID         string
+	Name       string
+	Category   string
+	DeviceCode string
+	Summary    string
+	CreatedAt  time.Time
+}
+
+type Star struct {
+	Designation string
+	X, Y        float64
+	Explored    bool
+	Visited     bool
+}
+
+type Sync struct {
+	Source       string
+	Connected    bool
+	LastSync     time.Time
+	APICalls     int
+	CacheHits    int
+	CacheMisses  int
+	RateUsed     int
+	RateLimit    int
+	EventsSeen   int
+	StreamCursor string
+}
+
+// HitRatio returns cache hits over all lookups, or 0 with no lookups yet.
+func (s Sync) HitRatio() float64 {
+	if total := s.CacheHits + s.CacheMisses; total > 0 {
+		return float64(s.CacheHits) / float64(total)
+	}
+	return 0
+}
+
+type Objective struct {
+	Title string
+	Done  bool
+}
+
+// Snapshot is everything a client needs to draw one frame.
+type Snapshot struct {
+	Account    string
+	Replicants []Replicant
+	Inventory  map[string]int
+	Stars      []Star
+	Events     []Event
+	Objectives []Objective
+	Sync       Sync
+}

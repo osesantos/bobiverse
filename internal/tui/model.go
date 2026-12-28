@@ -1,0 +1,223 @@
+// Package tui is the bobctl terminal command center.
+package tui
+
+import (
+	"time"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/osesantos/bobiverse/internal/game"
+)
+
+const (
+	minWidth  = 100
+	minHeight = 28
+	tickEvery = 250 * time.Millisecond
+)
+
+// Feed supplies fleet state; today the mock, later the bobd client.
+type Feed interface {
+	Snapshot(now time.Time) game.Snapshot
+}
+
+// KeyStore persists the API token outside the repo and outside config files.
+type KeyStore interface {
+	Load() (string, error)
+	Save(token string) error
+	Delete() error
+}
+
+type tab int
+
+const (
+	tabBridge tab = iota
+	tabFleet
+	tabStarmap
+	tabComms
+	tabUplink
+	tabCount
+)
+
+var tabNames = [tabCount]string{"BRIDGE", "FLEET", "STARMAP", "COMMS", "UPLINK"}
+
+var commsFilters = []string{"all", "system", "travel", "mining", "print", "scan", "multiplayer", "experience"}
+
+type tickMsg time.Time
+
+type Model struct {
+	feed  Feed
+	keys  KeyStore
+	clock func() time.Time
+
+	snap  game.Snapshot
+	now   time.Time
+	frame int
+	w, h  int
+
+	tab        tab
+	sel        int
+	starSel    int
+	commsAt    int
+	commsScope int
+
+	token         string
+	keyErr        string
+	input         textinput.Model
+	editing       bool
+	confirmDelete bool
+	status        string
+	statusUntil   time.Time
+}
+
+func New(feed Feed, keys KeyStore, clock func() time.Time) *Model {
+	in := textinput.New()
+	in.Placeholder = "paste your Replicant Space API token"
+	in.EchoMode = textinput.EchoPassword
+	in.EchoCharacter = '•'
+	in.CharLimit = 256
+	m := &Model{feed: feed, keys: keys, clock: clock, input: in}
+	m.now = clock()
+	m.snap = feed.Snapshot(m.now)
+	m.loadToken()
+	return m
+}
+
+func (m *Model) loadToken() {
+	t, err := m.keys.Load()
+	m.token, m.keyErr = t, ""
+	if err != nil && t == "" {
+		m.keyErr = err.Error()
+	}
+}
+
+func tick() tea.Cmd {
+	return tea.Tick(tickEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+func (m *Model) Init() tea.Cmd { return tick() }
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case tickMsg:
+		m.now = m.clock()
+		m.frame++
+		m.snap = m.feed.Snapshot(m.now)
+		return m, tick()
+	case tea.KeyPressMsg:
+		if m.editing {
+			return m, m.updateInput(msg)
+		}
+		return m, m.updateKeys(msg.String())
+	}
+	return m, nil
+}
+
+func (m *Model) updateKeys(k string) tea.Cmd {
+	if m.confirmDelete {
+		m.confirmDelete = false
+		if k == "y" {
+			m.flash(m.keys.Delete(), "API token removed from the keyring")
+			m.loadToken()
+		}
+		return nil
+	}
+	switch k {
+	case "q", "ctrl+c":
+		return tea.Quit
+	case "tab", "l", "right":
+		m.tab = (m.tab + 1) % tabCount
+	case "shift+tab", "h", "left":
+		m.tab = (m.tab + tabCount - 1) % tabCount
+	case "1", "2", "3", "4", "5":
+		m.tab = tab(k[0] - '1')
+	case "j", "down":
+		m.move(1)
+	case "k", "up":
+		m.move(-1)
+	case "f":
+		if m.tab == tabComms {
+			m.commsScope = (m.commsScope + 1) % len(commsFilters)
+			m.commsAt = 0
+		}
+	case "enter", "a":
+		if m.tab == tabUplink {
+			m.editing = true
+			m.input.SetValue("")
+			return m.input.Focus()
+		}
+	case "d":
+		if m.tab == tabUplink && m.token != "" {
+			m.confirmDelete = true
+		}
+	}
+	return nil
+}
+
+func (m *Model) move(d int) {
+	switch m.tab {
+	case tabBridge, tabFleet:
+		m.sel = clamp(m.sel+d, len(m.snap.Replicants))
+	case tabStarmap:
+		m.starSel = clamp(m.starSel+d, len(visitedStars(m.snap)))
+	case tabComms:
+		m.commsAt = clamp(m.commsAt+d, len(m.filteredEvents()))
+	}
+}
+
+func clamp(i, n int) int { return min(max(i, 0), max(n-1, 0)) }
+
+func (m *Model) updateInput(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		m.editing = false
+		m.input.Blur()
+		m.input.SetValue("")
+		return nil
+	case "enter":
+		m.editing = false
+		m.input.Blur()
+		err := m.keys.Save(m.input.Value())
+		m.input.SetValue("")
+		m.flash(err, "API token stored in the OS keyring")
+		m.loadToken()
+		return nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return cmd
+}
+
+func (m *Model) flash(err error, ok string) {
+	m.status = ok
+	if err != nil {
+		m.status = "✘ " + err.Error()
+	}
+	m.statusUntil = m.now.Add(4 * time.Second)
+}
+
+func (m *Model) filteredEvents() []game.Event {
+	scope := commsFilters[m.commsScope]
+	if scope == "all" {
+		return m.snap.Events
+	}
+	var out []game.Event
+	for _, e := range m.snap.Events {
+		if e.Category == scope {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func visitedStars(s game.Snapshot) []game.Star {
+	var out []game.Star
+	for _, st := range s.Stars {
+		if st.Visited {
+			out = append(out, st)
+		}
+	}
+	return out
+}
