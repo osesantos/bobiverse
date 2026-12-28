@@ -693,3 +693,26 @@ func TestScrollbarThumb(t *testing.T) {
 		t.Fatal("at the end the thumb should sit at the bottom")
 	}
 }
+
+func TestTransmissionHeaderShowsFields(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Events = []game.Event{{
+		ID: "1798499319369-0", Name: "message.new", Category: "message",
+		Summary: "Welcome to Replicant Space", Detail: "Welcome to Replicant Space\n\nYour Von Neumann probe is online.",
+		Fields:    [][2]string{{"replicant", "46B758F7"}, {"message id", "1424618"}, {"message type", "account"}},
+		CreatedAt: t0,
+	}}
+	send(m, "4", "enter")
+	out := screen(m)
+	for _, want := range []string{"message id   1424618", "message type account", "replicant    46B758F7", "category     message", "Your Von Neumann probe is online."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("popup missing %q", want)
+		}
+	}
+	if strings.Count(out, "Welcome to Replicant Space") != 1 {
+		t.Error("the title should show once")
+	}
+	if strings.Contains(out, "device ") || strings.Contains(out, "body=") {
+		t.Error("empty device and raw key=value must not show")
+	}
+}

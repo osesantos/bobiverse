@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -353,7 +354,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	for _, e := range ev.Events {
 		s.Events = append(s.Events, game.Event{
 			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode,
-			Summary: summary(e.Payload), Detail: detail(e.Replicant, e.Star, e.Location, e.Payload),
+			Summary: summary(e.Payload), Detail: detail(e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, e.Payload),
 			CreatedAt: parseTime(e.CreatedAt),
 		})
 	}
@@ -468,46 +469,80 @@ func summary(p map[string]any) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		switch v := p[k].(type) {
-		case map[string]any, []any:
-			continue
-		default:
-			parts = append(parts, fmt.Sprintf("%s=%v", k, v))
+		if v, ok := scalar(p[k]); ok {
+			parts = append(parts, k+"="+v)
 		}
 	}
 	return strings.Join(parts, " ")
 }
 
-// detail is the full event for the popup: heading and body as text, where it happened, then any other fields as JSON.
-func detail(replicantCode, star, location string, payload map[string]any) string {
-	var sections []string
-	if h := textField(payload, headingFields); h != "" {
-		sections = append(sections, h)
-	}
-	if b := textField(payload, bodyFields); b != "" {
-		sections = append(sections, b)
-	}
-	var where strings.Builder
+// isText reports whether payload key k holds prose already shown as heading or body.
+func isText(p map[string]any, k string) bool {
+	v, ok := p[k].(string)
+	return ok && strings.TrimSpace(v) != "" && (slices.Contains(headingFields, k) || slices.Contains(bodyFields, k))
+}
+
+// fields lists where the event happened, then every simple payload value, for the popup header.
+func fields(replicantCode, star, location string, p map[string]any) [][2]string {
+	var out [][2]string
 	for _, kv := range [][2]string{{"replicant", replicantCode}, {"star", star}, {"location", location}} {
 		if kv[1] != "" {
-			fmt.Fprintf(&where, "%-9s %s\n", kv[0], kv[1])
+			out = append(out, kv)
 		}
 	}
-	if where.Len() > 0 {
-		sections = append(sections, strings.TrimRight(where.String(), "\n"))
+	keys := make([]string, 0, len(p))
+	for k := range p {
+		keys = append(keys, k)
 	}
-	rest := map[string]any{}
-	for k, v := range payload {
-		if s, ok := v.(string); ok && (slices.Contains(headingFields, k) || slices.Contains(bodyFields, k)) && strings.TrimSpace(s) != "" {
+	sort.Strings(keys)
+	for _, k := range keys {
+		if isText(p, k) {
 			continue
 		}
-		rest[k] = v
+		if v, ok := scalar(p[k]); ok && v != "" {
+			out = append(out, [2]string{strings.ReplaceAll(k, "_", " "), v})
+		}
 	}
-	if len(rest) > 0 {
-		js, _ := json.MarshalIndent(rest, "", "  ")
-		sections = append(sections, "payload\n"+string(js))
+	return out
+}
+
+// detail is the popup body: heading and body as text, then any nested payload values as JSON.
+func detail(p map[string]any) string {
+	var sections []string
+	if h := textField(p, headingFields); h != "" {
+		sections = append(sections, h)
+	}
+	if b := textField(p, bodyFields); b != "" {
+		sections = append(sections, b)
+	}
+	nested := map[string]any{}
+	for k, v := range p {
+		if _, ok := scalar(v); !ok {
+			nested[k] = v
+		}
+	}
+	if len(nested) > 0 {
+		js, _ := json.MarshalIndent(nested, "", "  ")
+		sections = append(sections, string(js))
 	}
 	return strings.Join(sections, "\n\n")
+}
+
+// scalar formats a JSON value on one line; false for objects and arrays.
+// Whole numbers print without an exponent, because encoding/json decodes every number as float64.
+func scalar(v any) (string, bool) {
+	switch v := v.(type) {
+	case map[string]any, []any:
+		return "", false
+	case nil:
+		return "", true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case string:
+		return v, true
+	default:
+		return fmt.Sprint(v), true
+	}
 }
 
 func first(vals ...string) string {

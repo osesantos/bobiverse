@@ -34,22 +34,39 @@ func (m *Model) messageBox(h int) (w, boxH, textW int) {
 // messageLines is the wrapped body of the popup, one entry per screen line.
 func (m *Model) messageLines(textW int) []string {
 	e := m.msg.ev
-	head := []string{
-		categoryStyle(e.Category).Render(e.Name) + "  " + sMuted.Render(e.CreatedAt.Format("2006-01-02 15:04:05")),
-		sMuted.Render("id       ") + e.ID,
-		sMuted.Render("device   ") + e.DeviceCode,
-		sMuted.Render("category ") + e.Category,
-		"",
+	head := []string{categoryStyle(e.Category).Render(e.Name) + "  " + sMuted.Render(e.CreatedAt.Format("2006-01-02 15:04:05"))}
+	head = append(head, headerFields(e, textW)...)
+	head = append(head, "")
+	body := e.Detail
+	if body == "" {
+		body = e.Summary
 	}
-	body := e.Summary
-	if e.Detail != "" {
-		body += "\n\n" + e.Detail
-	}
+	head = strings.Split(strings.Join(head, "\n"), "\n") // wrapped field values span several screen lines
 	var lines []string
 	for _, l := range strings.Split(ansi.Wrap(body, textW, " -/"), "\n") {
 		lines = append(lines, sText.Render(l))
 	}
 	return append(head, lines...)
+}
+
+// headerFields aligns id, device, category and the event's extra fields, skipping empty values.
+func headerFields(e game.Event, textW int) []string {
+	all := append([][2]string{{"id", e.ID}, {"device", e.DeviceCode}, {"category", e.Category}}, e.Fields...)
+	var kept [][2]string
+	labelW := 0
+	for _, kv := range all {
+		if strings.TrimSpace(kv[1]) != "" {
+			kept = append(kept, kv)
+			labelW = max(labelW, len(kv[0]))
+		}
+	}
+	var out []string
+	for _, kv := range kept {
+		value := ansi.Wrap(kv[1], max(textW-labelW-1, 10), " -/")
+		indent := "\n" + strings.Repeat(" ", labelW+1)
+		out = append(out, sMuted.Render(fmt.Sprintf("%-*s ", labelW, kv[0]))+sText.Render(strings.ReplaceAll(value, "\n", indent)))
+	}
+	return out
 }
 
 func (m *Model) messageVisible(h int) int {

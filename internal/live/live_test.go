@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,7 +97,7 @@ func TestMapsAPIIntoSnapshot(t *testing.T) {
 	if s.Inventory["carbon"] != 30 || s.Inventory["structural"] != 100 {
 		t.Fatalf("inventory = %v", s.Inventory)
 	}
-	if s.Events[0].ID != "2-0" || !strings.Contains(s.Events[1].Summary, "resource_type=carbon") || !strings.Contains(s.Events[1].Detail, `"site": "SOL-BELT-1-SITE-3"`) {
+	if s.Events[0].ID != "2-0" || !strings.Contains(s.Events[1].Summary, "resource_type=carbon") || !slices.Contains(s.Events[1].Fields, [2]string{"site", "SOL-BELT-1-SITE-3"}) {
 		t.Fatalf("events = %+v", s.Events)
 	}
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
@@ -227,21 +228,33 @@ func TestBackgroundLoopStartsAndStops(t *testing.T) {
 }
 
 func TestMessageEventsReadAsText(t *testing.T) {
-	p := map[string]any{"title": "Welcome, replicant", "body": "Line one.\nLine two is longer.", "from": "Bill"}
-	if got := summary(p); got != "Welcome, replicant" {
+	p := map[string]any{"title": "Welcome to Replicant Space", "body": "Line one.\nLine two is longer.", "message_id": 1424618.0, "message_type": "account"}
+	if got := summary(p); got != "Welcome to Replicant Space" {
 		t.Fatalf("summary = %q", got)
 	}
-	d := detail("", "", "", p)
-	if strings.Contains(d, "body=") || strings.Contains(d, `\n`) || !strings.Contains(d, "Line one.\nLine two is longer.") {
-		t.Fatalf("body should be plain text with real line breaks:\n%s", d)
+	d := detail(p)
+	if d != "Welcome to Replicant Space\n\nLine one.\nLine two is longer." {
+		t.Fatalf("detail should be title and body only, as text:\n%s", d)
 	}
-	if !strings.HasPrefix(d, "Welcome, replicant") || !strings.Contains(d, `"from": "Bill"`) || strings.Contains(d, `"title"`) {
-		t.Fatalf("title first, leftovers as JSON, no duplicated text fields:\n%s", d)
+	f := fields("46B758F7", "", "", p)
+	want := [][2]string{{"replicant", "46B758F7"}, {"message id", "1424618"}, {"message type", "account"}}
+	if !slices.Equal(f, want) {
+		t.Fatalf("fields = %v, want %v", f, want)
 	}
 	if got := summary(map[string]any{"body": "First line\nsecond"}); got != "First line" {
 		t.Fatalf("without a title the summary is the first body line, got %q", got)
 	}
-	if got := summary(map[string]any{"resource_type": "carbon"}); got != "resource_type=carbon" {
-		t.Fatalf("non-text payloads keep key=value, got %q", got)
+	if got := summary(map[string]any{"quantity": 1200.0, "resource_type": "carbon"}); got != "quantity=1200 resource_type=carbon" {
+		t.Fatalf("non-text payloads keep key=value with plain numbers, got %q", got)
+	}
+}
+
+func TestNestedPayloadStaysJSON(t *testing.T) {
+	p := map[string]any{"destination": "SOL-BELT-1", "legs": []any{map[string]any{"leg": 1.0}}}
+	if f := fields("", "SOL", "", p); !slices.Equal(f, [][2]string{{"star", "SOL"}, {"destination", "SOL-BELT-1"}}) {
+		t.Fatalf("fields = %v", f)
+	}
+	if d := detail(p); !strings.Contains(d, `"legs": [`) || strings.Contains(d, "destination") {
+		t.Fatalf("only nested values belong in the JSON block:\n%s", d)
 	}
 }
