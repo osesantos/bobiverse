@@ -3,6 +3,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -250,6 +251,9 @@ type eventsResp struct {
 		Category   string         `json:"category"`
 		Event      string         `json:"event"`
 		DeviceCode string         `json:"device_code"`
+		Replicant  string         `json:"replicant_code"`
+		Star       string         `json:"star"`
+		Location   string         `json:"location"`
 		Payload    map[string]any `json:"payload"`
 		CreatedAt  string         `json:"created_at"`
 	} `json:"events"`
@@ -347,7 +351,11 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	ev, err := fetch[eventsResp](ctx, f, "events", "/v1/events", url.Values{"limit": {"50"}}, ttlEvents)
 	keep(err)
 	for _, e := range ev.Events {
-		s.Events = append(s.Events, game.Event{ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode, Summary: summary(e.Payload), CreatedAt: parseTime(e.CreatedAt)})
+		s.Events = append(s.Events, game.Event{
+			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode,
+			Summary: summary(e.Payload), Detail: detail(e.Replicant, e.Star, e.Location, e.Payload),
+			CreatedAt: parseTime(e.CreatedAt),
+		})
 	}
 	sort.SliceStable(s.Events, func(i, j int) bool { return s.Events[i].CreatedAt.After(s.Events[j].CreatedAt) })
 	if len(s.Events) > 0 {
@@ -444,6 +452,21 @@ func summary(p map[string]any) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// detail is the full event for the popup: where it happened, then the whole payload as indented JSON.
+func detail(replicantCode, star, location string, payload map[string]any) string {
+	var b strings.Builder
+	for _, kv := range [][2]string{{"replicant", replicantCode}, {"star", star}, {"location", location}} {
+		if kv[1] != "" {
+			fmt.Fprintf(&b, "%-9s %s\n", kv[0], kv[1])
+		}
+	}
+	if len(payload) > 0 {
+		js, _ := json.MarshalIndent(payload, "", "  ")
+		fmt.Fprintf(&b, "\npayload\n%s", js)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func first(vals ...string) string {

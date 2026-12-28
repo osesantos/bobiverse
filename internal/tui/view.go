@@ -112,12 +112,16 @@ func (m *Model) footer() string {
 		hints = [][2]string{{"enter", "store in keyring"}, {"esc", "cancel"}}
 	case m.confirmDelete:
 		hints = [][2]string{{"y", "confirm delete"}, {"any", "cancel"}}
+	case m.msg != nil:
+		hints = [][2]string{{"j/k", "scroll"}, {"pgup/pgdn", "page"}, {"esc", "close"}}
 	case m.tab == tabComms:
-		hints = append(hints, [2]string{"f", "filter"})
+		hints = append(hints, [2]string{"enter", "read"}, [2]string{"f", "filter"})
 	case m.tab == tabUplink:
 		hints = append(hints, [2]string{"s", "local/bobd"}, [2]string{"r", "register/rotate"}, [2]string{"enter", "paste token"}, [2]string{"d", "delete token"})
 	}
-	hints = append(hints, [2]string{"q", "quit"})
+	if m.msg == nil && m.acct == nil && !m.editing {
+		hints = append(hints, [2]string{"q", "quit"})
+	}
 	parts := make([]string, len(hints))
 	for i, h := range hints {
 		parts[i] = sKey.Render(h[0]) + sMuted.Render(" "+h[1])
@@ -373,6 +377,9 @@ func (m *Model) starfield(w, h int, target string) string {
 // ── COMMS ─────────────────────────────────────────────────────────────
 
 func (m *Model) commsView(h int) string {
+	if m.msg != nil {
+		return m.messageOverlay(h)
+	}
 	events := m.filteredEvents()
 	detailH := 7
 	title := fmt.Sprintf("COMMS LOG · filter: %s · %d events", commsFilters[m.commsScope], len(events))

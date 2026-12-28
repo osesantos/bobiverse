@@ -96,7 +96,7 @@ func TestMapsAPIIntoSnapshot(t *testing.T) {
 	if s.Inventory["carbon"] != 30 || s.Inventory["structural"] != 100 {
 		t.Fatalf("inventory = %v", s.Inventory)
 	}
-	if s.Events[0].ID != "2-0" || !strings.Contains(s.Events[1].Summary, "resource_type=carbon") {
+	if s.Events[0].ID != "2-0" || !strings.Contains(s.Events[1].Summary, "resource_type=carbon") || !strings.Contains(s.Events[1].Detail, `"site": "SOL-BELT-1-SITE-3"`) {
 		t.Fatalf("events = %+v", s.Events)
 	}
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }

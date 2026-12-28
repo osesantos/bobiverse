@@ -628,3 +628,68 @@ func TestResourceOrderKeepsUnknownTypes(t *testing.T) {
 		t.Fatalf("order = %v", got)
 	}
 }
+
+func longEvent() game.Event {
+	return game.Event{ID: "9-9", Name: "message.new", Category: "message", Summary: "a long one",
+		Detail: strings.Repeat("Bob, the Deltans need help with the gorilloids again. ", 60), CreatedAt: t0}
+}
+
+func TestEnterOpensFullMessageWithScroll(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Events = append([]game.Event{longEvent()}, m.snap.Events...)
+	send(m, "4", "enter")
+	if m.msg == nil || m.msg.ev.ID != "9-9" {
+		t.Fatal("enter on COMMS should open the selected message")
+	}
+	out := screen(m)
+	if !strings.Contains(out, "TRANSMISSION") || !strings.Contains(out, "┃") || !strings.Contains(out, "of ") {
+		t.Fatal("a long message should show a scrollbar and position")
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if ansi.StringWidth(l) > 140 {
+			t.Fatalf("line wider than the screen: %d", ansi.StringWidth(l))
+		}
+	}
+	send(m, "j", "j")
+	if m.msg.offset != 2 {
+		t.Fatalf("offset = %d, want 2", m.msg.offset)
+	}
+	send(m, "G")
+	last := m.msg.offset
+	send(m, "j")
+	if m.msg.offset != last || last == 0 {
+		t.Fatal("scrolling should stop at the end")
+	}
+	send(m, "g", "k")
+	if m.msg.offset != 0 {
+		t.Fatal("scrolling should stop at the top")
+	}
+	send(m, "1")
+	if m.tab != tabComms {
+		t.Fatal("keys must not leak to the tabs while the popup is open")
+	}
+	send(m, "esc")
+	if m.msg != nil {
+		t.Fatal("esc should close the popup")
+	}
+}
+
+func TestShortMessageHasNoScrollbar(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Events = []game.Event{{ID: "1-1", Name: "mining.started", Category: "mining", Summary: "short", CreatedAt: t0}}
+	send(m, "4", "enter")
+	if out := screen(m); strings.Contains(out, "┃") || !strings.Contains(out, "short") {
+		t.Fatal("a short message should show fully, without a scrollbar")
+	}
+	send(m, "j")
+	if m.msg.offset != 0 {
+		t.Fatal("nothing to scroll")
+	}
+}
+
+func TestScrollbarThumb(t *testing.T) {
+	bar := scrollbar(100, 10, 90)
+	if ansi.Strip(bar[9]) != "┃" || ansi.Strip(bar[0]) != "│" {
+		t.Fatal("at the end the thumb should sit at the bottom")
+	}
+}

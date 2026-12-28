@@ -136,7 +136,8 @@ func (f *Feed) randomEvent() game.Event {
 		{Name: "multiplayer.replicant_entered", Category: "multiplayer", Summary: "unknown replicant entered " + r.Star},
 		{Name: "system.impact_warning", Category: "system", Summary: "incoming object on collision course with " + r.Location},
 		{Name: "salvage.discovered", Category: "salvage", Summary: "salvage site found near " + r.Location},
-		{Name: "message.new", Category: "message", Summary: "new message in your inbox"},
+		{Name: "message.new", Category: "message", Summary: "new message in your inbox",
+			Detail: "From: Bill (BOB-NET relay)\n\nBob, the Deltans are restless again. Archimedes says the gorilloids have been circling the village for three nights and the spear-tips we printed are not holding up. If you can spare a drone with a fabrication module, swing by Eden on your way back from the belt.\n\nAlso: Riker wants to know if anyone has seen the last batch of rares. The ledger says 40 units left SOL-BELT-1 and only 12 arrived at the autofactory. Either a transport drone is lost, or someone is skimming.\n\nGuppy says hello. Guppy does not say hello. Guppy says: \"Fish heads.\"\n\n— Bill"},
 	}
 	e := pool[f.rng.IntN(len(pool))]
 	e.DeviceCode = r.Code

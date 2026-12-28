@@ -103,6 +103,7 @@ type Model struct {
 	editing       bool
 	confirmDelete bool
 	acct          *accountForm
+	msg           *messageView
 	checking      bool
 	status        string
 	statusUntil   time.Time
@@ -198,6 +199,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.acct != nil {
 			return m, m.updateAccount(msg)
 		}
+		if m.msg != nil {
+			switch k := msg.String(); k {
+			case "esc", "enter", "q":
+				m.msg = nil
+			default:
+				m.scrollMessage(k)
+			}
+			return m, nil
+		}
 		if m.editing {
 			return m, m.updateInput(msg)
 		}
@@ -234,6 +244,10 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 			m.commsAt = 0
 		}
 	case "enter", "a":
+		if m.tab == tabComms && k == "enter" {
+			m.openMessage()
+			return nil
+		}
 		if m.tab == tabUplink {
 			m.editing = true
 			m.input.SetValue("")

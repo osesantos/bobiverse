@@ -1,0 +1,121 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/osesantos/bobiverse/internal/game"
+)
+
+// messageView is the full-text popup for one COMMS event; offset is the first visible line.
+type messageView struct {
+	ev     game.Event
+	offset int
+}
+
+func (m *Model) openMessage() {
+	events := m.filteredEvents()
+	if len(events) == 0 {
+		return
+	}
+	m.msg = &messageView{ev: events[clamp(m.commsAt, len(events))]}
+}
+
+// messageBox returns the popup's outer size and the text width inside it.
+func (m *Model) messageBox(h int) (w, boxH, textW int) {
+	w = min(m.w-8, 100)
+	boxH = max(h-2, 8)
+	return w, boxH, w - 6
+}
+
+// messageLines is the wrapped body of the popup, one entry per screen line.
+func (m *Model) messageLines(textW int) []string {
+	e := m.msg.ev
+	head := []string{
+		categoryStyle(e.Category).Render(e.Name) + "  " + sMuted.Render(e.CreatedAt.Format("2006-01-02 15:04:05")),
+		sMuted.Render("id       ") + e.ID,
+		sMuted.Render("device   ") + e.DeviceCode,
+		sMuted.Render("category ") + e.Category,
+		"",
+	}
+	body := e.Summary
+	if e.Detail != "" {
+		body += "\n\n" + e.Detail
+	}
+	var lines []string
+	for _, l := range strings.Split(ansi.Wrap(body, textW, " -/"), "\n") {
+		lines = append(lines, sText.Render(l))
+	}
+	return append(head, lines...)
+}
+
+func (m *Model) messageVisible(h int) int {
+	_, boxH, _ := m.messageBox(h)
+	return boxH - 4
+}
+
+func (m *Model) bodyHeight() int { return m.h - 3 }
+
+func (m *Model) scrollMessage(k string) {
+	_, _, textW := m.messageBox(m.bodyHeight())
+	total, page := len(m.messageLines(textW)), m.messageVisible(m.bodyHeight())
+	last := max(total-page, 0)
+	switch k {
+	case "j", "down":
+		m.msg.offset++
+	case "k", "up":
+		m.msg.offset--
+	case "pgdown", "space", "ctrl+d":
+		m.msg.offset += page
+	case "pgup", "ctrl+u":
+		m.msg.offset -= page
+	case "g", "home":
+		m.msg.offset = 0
+	case "G", "end":
+		m.msg.offset = last
+	}
+	m.msg.offset = min(max(m.msg.offset, 0), last)
+}
+
+// scrollbar draws a track the height of the view with a thumb sized to the visible share of the text.
+func scrollbar(total, visible, offset int) []string {
+	bar := make([]string, visible)
+	if total <= visible {
+		for i := range bar {
+			bar[i] = " "
+		}
+		return bar
+	}
+	thumb := max(1, visible*visible/total)
+	pos := offset * (visible - thumb) / max(total-visible, 1)
+	for i := range bar {
+		if i >= pos && i < pos+thumb {
+			bar[i] = sPrimary.Render("┃")
+		} else {
+			bar[i] = sMuted.Render("│")
+		}
+	}
+	return bar
+}
+
+func (m *Model) messageOverlay(h int) string {
+	w, boxH, textW := m.messageBox(h)
+	all := m.messageLines(textW)
+	visible := m.messageVisible(h)
+	end := min(m.msg.offset+visible, len(all))
+	shown := fit(strings.Join(all[m.msg.offset:end], "\n"), textW, visible)
+	bar := scrollbar(len(all), visible, m.msg.offset)
+	rows := make([]string, visible)
+	for i := range rows {
+		rows[i] = shown[i] + " " + bar[i]
+	}
+	footer := sMuted.Render("esc close")
+	if len(all) > visible {
+		footer = sMuted.Render(fmt.Sprintf("j/k scroll · pgup/pgdn page · g/G top/bottom · esc close   %d–%d of %d", m.msg.offset+1, end, len(all)))
+	}
+	rows = append(rows, "", footer)
+	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel("TRANSMISSION", strings.Join(rows, "\n"), w, boxH, true))
+}
