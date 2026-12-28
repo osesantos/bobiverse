@@ -5,6 +5,16 @@ It is a Go TUI today. A backend, web dashboard and agents come later.
 
 <img src="assets/bobiverse.png" alt="Bobiverse icon" width="128">
 
+![Bridge](docs/screenshots/bridge.png)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/fleet.png" alt="Fleet"><p align="center">Fleet</p></td>
+    <td><img src="docs/screenshots/starmap.png" alt="Starmap"><p align="center">Starmap</p></td>
+    <td><img src="docs/screenshots/comms.png" alt="Comms"><p align="center">Comms</p></td>
+  </tr>
+</table>
+
 ## Install
 
 ```sh
