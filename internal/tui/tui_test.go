@@ -32,8 +32,10 @@ func (k *memKeys) Delete() error       { k.token = ""; return nil }
 
 // stubAccounts is an in-memory Accounts; it never touches the network.
 type stubAccounts struct {
-	calls []string
-	err   error
+	calls     []string
+	err       error
+	verifyErr error
+	meErr     error
 }
 
 func (a *stubAccounts) Register(_ context.Context, email, name, tz string) (string, error) {
@@ -48,7 +50,37 @@ func (a *stubAccounts) Recover(_ context.Context, email string) (string, error) 
 
 func (a *stubAccounts) Verify(_ context.Context, link string) (replicant.Verification, error) {
 	a.calls = append(a.calls, "verify "+replicant.VerificationToken(link))
+	if a.verifyErr != nil {
+		return replicant.Verification{}, a.verifyErr
+	}
 	return replicant.Verification{Token: "stub-token-1234", ReplicantName: "bob-1", ReplicantCode: "C2AF4A82"}, a.err
+}
+
+func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error) {
+	a.calls = append(a.calls, "me "+token)
+	if a.meErr != nil {
+		return replicant.Me{}, a.meErr
+	}
+	me := replicant.Me{Email: "bob@example.com", Name: "Bob", Timezone: "Europe/London"}
+	me.Replicants = append(me.Replicants, struct {
+		Code string `json:"replicant_code"`
+		Name string `json:"name"`
+		Star string `json:"current_star"`
+	}{Code: "C2AF4A82", Name: "bob-1", Star: "SOL"})
+	return me, nil
+}
+
+// drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
+func drain(m *Model, cmd tea.Cmd) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy)) {
+		msg := cmd()
+		switch msg.(type) {
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg:
+			_, cmd = m.Update(msg)
+		default:
+			return
+		}
+	}
 }
 
 // send types each key, then runs a pending account request synchronously, the way Bubble Tea would.
@@ -69,9 +101,7 @@ func send(m *Model, keys ...string) {
 			msg = tea.KeyPressMsg{Code: r, Text: k}
 		}
 		_, cmd := m.Update(msg)
-		if m.acct != nil && m.acct.busy && cmd != nil {
-			m.Update(cmd())
-		}
+		drain(m, cmd)
 	}
 }
 
@@ -388,7 +418,8 @@ func TestVerifySavesReplicantButNeverTheToken(t *testing.T) {
 	if saved.ReplicantCode != "C2AF4A82" || saved.VerifiedAt.IsZero() {
 		t.Fatalf("profile = %+v", saved)
 	}
-	if m.local.Cache.Stats().Entries != 0 {
+	var p pendingAccount
+	if _, ok, _ := m.local.Cache.Get(pendingKey, &p); ok {
 		t.Fatal("pending request should be cleared after verify")
 	}
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -461,5 +492,78 @@ func TestPasteTokenDirectly(t *testing.T) {
 	press(m, "enter")
 	if keys.token != "fake-token-pasted-5678" {
 		t.Fatalf("token = %q", keys.token)
+	}
+}
+
+func TestPastedTokenIsCheckedAndFillsProfile(t *testing.T) {
+	dir := t.TempDir()
+	keys := &memKeys{}
+	m := newModelIn(dir, keys)
+	registerBob(m)
+	send(m, "esc", "enter")
+	typeText(m, "fake-token-typed-1111")
+	send(m, "enter")
+	if keys.token != "fake-token-typed-1111" {
+		t.Fatalf("token = %q", keys.token)
+	}
+	saved, _ := localstate.Profiles{Dir: dir}.Load()
+	if saved.ReplicantCode != "C2AF4A82" || saved.VerifiedAt.IsZero() {
+		t.Fatalf("profile = %+v", saved)
+	}
+	if strings.Contains(screen(m), "waiting for verification") {
+		t.Fatal("a working token should clear the pending state")
+	}
+	var p pendingAccount
+	if _, ok, _ := m.local.Cache.Get(pendingKey, &p); ok {
+		t.Fatal("pending request should be gone")
+	}
+}
+
+func TestAPIKeyPastedIntoVerifyIsAccepted(t *testing.T) {
+	keys := &memKeys{}
+	m := newModel(t, keys)
+	stub(m).verifyErr = &replicant.APIError{Status: 404, Message: "Not Found"}
+	registerBob(m)
+	paste(m, "fake-api-key-9ZOx")
+	send(m, "enter")
+	if keys.token != "fake-api-key-9ZOx" || m.acct != nil {
+		t.Fatalf("token %q, popup open %v", keys.token, m.acct != nil)
+	}
+	if !strings.Contains(screen(m), "API key itself") {
+		t.Fatal("should explain that the key was stored")
+	}
+}
+
+func TestBadVerifyInputExplainsWhatToPaste(t *testing.T) {
+	keys := &memKeys{}
+	m := newModel(t, keys)
+	stub(m).verifyErr = &replicant.APIError{Status: 410, Message: "expired"}
+	stub(m).meErr = &replicant.APIError{Status: 401, Message: "Unauthorized"}
+	registerBob(m)
+	paste(m, "garbage")
+	send(m, "enter")
+	if keys.token != "" || m.acct == nil || !strings.Contains(screen(m), "paste the API key") {
+		t.Fatal("should keep the popup open with a hint, and store nothing")
+	}
+}
+
+func TestRejectedTokenAsksToRotate(t *testing.T) {
+	m := newModel(t, &memKeys{token: "old"})
+	stub(m).meErr = &replicant.APIError{Status: 401}
+	drain(m, m.checkToken())
+	if !strings.Contains(screen(m), "rotate it") {
+		t.Fatal("a 401 should tell the user to rotate")
+	}
+}
+
+func TestStartupChecksTokenOnlyWhenProfileIsIncomplete(t *testing.T) {
+	dir := t.TempDir()
+	m := newModelIn(dir, &memKeys{token: "stored"})
+	if m.checkToken() == nil || m.profile.ReplicantCode != "" {
+		t.Fatal("a stored token with an empty profile should be checked")
+	}
+	drain(m, m.checkToken())
+	if m.profile.ReplicantCode != "C2AF4A82" {
+		t.Fatal("startup check should fill the profile")
 	}
 }

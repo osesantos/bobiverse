@@ -88,6 +88,7 @@ type Model struct {
 	editing       bool
 	confirmDelete bool
 	acct          *accountForm
+	checking      bool
 	status        string
 	statusUntil   time.Time
 }
@@ -122,7 +123,11 @@ func tick() tea.Cmd {
 
 func (m *Model) Init() tea.Cmd {
 	m.themes = watchTheme(m.themeDir)
-	return tea.Batch(tick(), waitTheme(m.themes))
+	var check tea.Cmd
+	if m.profile.ReplicantCode == "" {
+		check = m.checkToken()
+	}
+	return tea.Batch(tick(), waitTheme(m.themes), check)
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -137,7 +142,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		m.snap = m.feed.Snapshot(m.now)
 		return m, tick()
-	case accountRequestedMsg, accountVerifiedMsg:
+	case tokenCheckedMsg:
+		m.checking = false
+		m.tokenChecked(msg)
+	case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg:
 		return m, m.accountResult(msg)
 	case tea.PasteMsg:
 		return m, m.paste(msg)
@@ -238,9 +246,12 @@ func (m *Model) updateInput(msg tea.KeyPressMsg) tea.Cmd {
 		m.input.Blur()
 		err := m.keys.Save(m.input.Value())
 		m.input.SetValue("")
-		m.flash(err, "API token stored in the OS keyring")
+		m.flash(err, "API token stored in the OS keyring, checking it…")
 		m.loadToken()
-		return nil
+		if err != nil {
+			return nil
+		}
+		return m.checkToken()
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)

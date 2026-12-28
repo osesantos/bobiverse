@@ -73,6 +73,38 @@ func (c *Client) Verify(ctx context.Context, linkOrToken string) (Verification, 
 	return v, nil
 }
 
+// Me is the account behind a token, from GET /v1/accounts/me.
+type Me struct {
+	Email      string `json:"email"`
+	Name       string `json:"name"`
+	Timezone   string `json:"timezone"`
+	Replicants []struct {
+		Code string `json:"replicant_code"`
+		Name string `json:"name"`
+		Star string `json:"current_star"`
+	} `json:"replicants"`
+}
+
+// Me is a read-only call that proves a token works and says whose it is.
+func (c *Client) Me(ctx context.Context, token string) (Me, error) {
+	var out Me
+	return out, c.doAuth(ctx, http.MethodGet, "/v1/accounts/me", strings.TrimSpace(token), nil, &out)
+}
+
+// IsStatus reports whether err is an API error with one of the given HTTP statuses.
+func IsStatus(err error, codes ...int) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	for _, c := range codes {
+		if ae.Status == c {
+			return true
+		}
+	}
+	return false
+}
+
 // VerificationToken takes a ?token= value or the last path segment of a pasted link, or the input as-is.
 func VerificationToken(s string) string {
 	s = strings.TrimSpace(s)
@@ -103,6 +135,10 @@ func (e *APIError) Error() string {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	return c.doAuth(ctx, method, path, "", in, out)
+}
+
+func (c *Client) doAuth(ctx context.Context, method, path, token string, in, out any) error {
 	var body *bytes.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -118,6 +154,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

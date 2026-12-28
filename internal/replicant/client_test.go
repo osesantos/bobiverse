@@ -106,3 +106,23 @@ func TestRealAPIIsBlockedInTests(t *testing.T) {
 		t.Fatalf("expected the guard to block the real API, got %v", err)
 	}
 }
+
+func TestMeSendsBearer(t *testing.T) {
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts/me" || r.Header.Get("Authorization") != "Bearer fake-token" {
+			t.Errorf("unexpected %s auth=%q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(`{"email":"bob@example.com","name":"Bob","timezone":"Europe/London","replicants":[{"replicant_code":"C2AF4A82","name":"bob-1","current_star":"SOL"}],"extra":1}`))
+	})
+	me, err := c.Me(context.Background(), " fake-token\n")
+	if err != nil || me.Email != "bob@example.com" || len(me.Replicants) != 1 || me.Replicants[0].Code != "C2AF4A82" {
+		t.Fatalf("Me = %+v, %v", me, err)
+	}
+}
+
+func TestIsStatus(t *testing.T) {
+	err := error(&APIError{Status: 404})
+	if !IsStatus(err, 410, 404) || IsStatus(err, 401) || IsStatus(errors.New("x"), 404) {
+		t.Fatal("IsStatus wrong")
+	}
+}

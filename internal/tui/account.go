@@ -21,6 +21,7 @@ type Accounts interface {
 	Register(ctx context.Context, email, name, timezone string) (string, error)
 	Recover(ctx context.Context, email string) (string, error)
 	Verify(ctx context.Context, linkOrToken string) (replicant.Verification, error)
+	Me(ctx context.Context, token string) (replicant.Me, error)
 }
 
 type accountMode int
@@ -45,9 +46,26 @@ type accountRequestedMsg struct {
 }
 
 type accountVerifiedMsg struct {
-	v   replicant.Verification
+	v     replicant.Verification
+	err   error
+	input string
+}
+
+// tokenCheckedMsg is the answer to GET /v1/accounts/me for the stored token.
+type tokenCheckedMsg struct {
+	me  replicant.Me
 	err error
 }
+
+// keyPastedMsg is the fallback when the Verify field held the API key itself rather than the email link.
+type keyPastedMsg struct {
+	me        replicant.Me
+	token     string
+	err       error
+	verifyErr error
+}
+
+const meKey = "accounts/me"
 
 // accountForm is the register / rotate popup; focus 0 is the mode toggle in the request stage.
 type accountForm struct {
@@ -244,7 +262,7 @@ func (m *Model) submitAccount() tea.Cmd {
 			ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 			defer cancel()
 			v, err := api.Verify(ctx, link)
-			return accountVerifiedMsg{v: v, err: err}
+			return accountVerifiedMsg{v: v, err: err, input: link}
 		}
 	}
 	email, name, tz, mode := f.value("Email"), f.value("Name"), f.value("Timezone"), f.mode
@@ -280,6 +298,10 @@ func (m *Model) accountResult(msg tea.Msg) tea.Cmd {
 		f.build("")
 		return f.focusCmd()
 	case accountVerifiedMsg:
+		if replicant.IsStatus(msg.err, 404, 410) {
+			f.busy = true
+			return m.tryAsKey(msg.input, msg.err)
+		}
 		if msg.err != nil {
 			f.err = msg.err.Error()
 			return nil
@@ -295,8 +317,83 @@ func (m *Model) accountResult(msg tea.Msg) tea.Cmd {
 			ok += fmt.Sprintf(" · replicant %s (%s)", msg.v.ReplicantName, msg.v.ReplicantCode)
 		}
 		m.flash(err, ok)
+		if err == nil {
+			return m.checkToken()
+		}
+	case keyPastedMsg:
+		if msg.err != nil {
+			f.err = msg.verifyErr.Error() + ". If you already opened the link in a browser, paste the API key it showed."
+			return nil
+		}
+		m.acct = nil
+		err := m.keys.Save(msg.token)
+		m.loadToken()
+		if err == nil {
+			err = m.applyMe(msg.me)
+		}
+		m.flash(err, "That was the API key itself, so it is stored"+m.replicantSuffix())
 	}
 	return nil
+}
+
+// tryAsKey checks whether text pasted into Verify is really an API key, using one read-only call.
+func (m *Model) tryAsKey(input string, verifyErr error) tea.Cmd {
+	api, tok := m.accounts, strings.TrimSpace(input)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		me, err := api.Me(ctx, tok)
+		return keyPastedMsg{me: me, token: tok, err: err, verifyErr: verifyErr}
+	}
+}
+
+// checkToken confirms the stored token with GET /v1/accounts/me; nil when no token is stored.
+func (m *Model) checkToken() tea.Cmd {
+	if m.token == "" {
+		return nil
+	}
+	api, tok := m.accounts, m.token
+	m.checking = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		me, err := api.Me(ctx, tok)
+		return tokenCheckedMsg{me: me, err: err}
+	}
+}
+
+func (m *Model) tokenChecked(msg tokenCheckedMsg) {
+	switch {
+	case replicant.IsStatus(msg.err, 401, 403):
+		m.flash(fmt.Errorf("Replicant Space rejected the stored token, rotate it with r"), "")
+	case msg.err != nil:
+		m.flash(fmt.Errorf("could not check the token: %w", msg.err), "")
+	default:
+		m.flash(m.applyMe(msg.me), "Token works"+m.replicantSuffix())
+	}
+}
+
+// applyMe records the account behind a working token and clears any pending request.
+func (m *Model) applyMe(me replicant.Me) error {
+	p := &m.profile
+	p.Email, p.Name, p.Timezone = me.Email, me.Name, me.Timezone
+	if len(me.Replicants) > 0 {
+		p.ReplicantCode, p.ReplicantName = me.Replicants[0].Code, me.Replicants[0].Name
+	}
+	if p.VerifiedAt.IsZero() {
+		p.VerifiedAt = m.now
+	}
+	p.UpdatedAt = m.now
+	_ = m.local.Cache.Delete(pendingKey)
+	_ = m.local.Cache.Put(meKey, me, 5*time.Minute)
+	return m.local.Profiles.Save(m.profile)
+}
+
+func (m *Model) replicantSuffix() string {
+	if m.profile.ReplicantCode == "" {
+		return ""
+	}
+	return fmt.Sprintf(" · replicant %s (%s)", m.profile.ReplicantName, m.profile.ReplicantCode)
 }
 
 func (m *Model) accountPopup() string {
@@ -340,7 +437,7 @@ func (m *Model) accountPopup() string {
 		spin := []string{"◐", "◓", "◑", "◒"}[m.frame%4]
 		lines = append(lines, sInfo.Render(spin+" transmitting to Replicant Space…"))
 	case f.err != "":
-		lines = append(lines, sBad.Render("✘ "+f.err))
+		lines = append(lines, strings.Split(sBad.Width(w-4).Render("✘ "+f.err), "\n")...)
 	default:
 		lines = append(lines, "")
 	}
