@@ -16,14 +16,24 @@ import (
 
 const DefaultBaseURL = "https://api.replicant.space"
 
-// Client calls the API; account calls are never retried because none of them is idempotent.
+// Client calls the API. Nothing is retried here; callers decide, knowing which calls are safe to repeat.
+// With a Budget every request is spaced and counted; a nil Budget (tests) sends immediately.
 type Client struct {
 	BaseURL string
 	HTTP    *http.Client
+	Budget  *Budget
 }
 
 func New() *Client {
-	return &Client{BaseURL: DefaultBaseURL, HTTP: &http.Client{Timeout: 15 * time.Second}}
+	return &Client{BaseURL: DefaultBaseURL, HTTP: &http.Client{Timeout: 15 * time.Second}, Budget: NewBudget(time.Now)}
+}
+
+// Usage reports requests sent in the last minute; zero without a Budget.
+func (c *Client) Usage() (reads, actions int) {
+	if c.Budget == nil {
+		return 0, 0
+	}
+	return c.Budget.Usage()
 }
 
 type Verification struct {
@@ -100,6 +110,12 @@ func (c *Client) Get(ctx context.Context, token, path string, query url.Values, 
 	return c.doAuth(ctx, http.MethodGet, path, strings.TrimSpace(token), nil, out)
 }
 
+// MarkRead marks inbox messages as read; repeating it changes nothing, but like every write it is not retried.
+func (c *Client) MarkRead(ctx context.Context, token string, ids []int64) error {
+	var out struct{ Status string }
+	return c.doAuth(ctx, http.MethodPost, "/v1/messages/read", strings.TrimSpace(token), map[string][]int64{"ids": ids}, &out)
+}
+
 // IsStatus reports whether err is an API error with one of the given HTTP statuses.
 func IsStatus(err error, codes ...int) bool {
 	var ae *APIError
@@ -135,6 +151,7 @@ type APIError struct {
 	Status     int
 	Message    string
 	RetryAfter time.Duration
+	Local      bool // refused by the Budget without contacting the server
 }
 
 func (e *APIError) Error() string {
@@ -149,6 +166,11 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 }
 
 func (c *Client) doAuth(ctx context.Context, method, path, token string, in, out any) error {
+	if c.Budget != nil {
+		if err := c.Budget.wait(ctx, method); err != nil {
+			return err
+		}
+	}
 	var body *bytes.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -186,9 +208,14 @@ func (c *Client) doAuth(ctx context.Context, method, path, token string, in, out
 			msg = e.Status
 		}
 		ae := &APIError{Status: res.StatusCode, Message: msg}
-		if secs, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && res.StatusCode == http.StatusTooManyRequests {
-			ae.RetryAfter = time.Duration(secs) * time.Second
-			ae.Message += fmt.Sprintf(", retry after %ds", secs)
+		if res.StatusCode == http.StatusTooManyRequests {
+			if secs, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil {
+				ae.RetryAfter = time.Duration(secs) * time.Second
+				ae.Message += fmt.Sprintf(", retry after %ds", secs)
+			}
+			if c.Budget != nil {
+				c.Budget.pause(ae.RetryAfter)
+			}
 		}
 		return ae
 	}

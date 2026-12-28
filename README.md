@@ -76,6 +76,7 @@ bobctl follows the XDG base directories.
 |---|---|
 | `~/.config/bobctl/config.json` | Settings: data source and `bobd_url` |
 | `~/.local/state/bobctl/profile.json` | Email, name, timezone, replicant code and name |
+| `~/.local/state/bobctl/read.json` | IDs of the COMMS events you opened |
 | `~/.cache/bobctl/<key>.json` | Cached responses and state, each with `stored_at` and `expires_at` |
 
 `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_CACHE_HOME` are honoured. Deleting the cache folder is always safe.
@@ -84,6 +85,15 @@ bobctl follows the XDG base directories.
 - 📝 Files are written atomically and are readable only by you (`0600`, folder `0700`).
 - ⏳ Expired entries still load, so the TUI can show the last known value while it refreshes.
 - 🔁 A pending register or rotate request is cached for an hour, so bobctl reopens straight at the verify step after a restart.
+
+## Reading messages
+
+On COMMS, `enter` opens the selected event in a scrollable popup and marks it read with ✓.
+
+- Read marks are kept in `~/.local/state/bobctl/read.json`, so they survive restarts.
+- For inbox messages (`message.new`) in LOCAL mode, bobctl also tells the game with `POST /v1/messages/read`.
+- To save actions, marks are batched: one request 5 s after the first, for every message opened in between. Pending marks are sent when bobctl quits.
+- A rate-limited batch is queued again, which is safe because marking read twice changes nothing. Other errors are shown and the local ✓ stays.
 
 ## Theme
 
@@ -113,7 +123,7 @@ How LOCAL treats the API:
 | Objectives | `GET /v1/tutorials` | 5 min |
 
 - 📖 Read-only: LOCAL only sends `GET` requests.
-- 🚦 A rate limiter keeps it under 100 requests a minute (the API allows 120). A `429` pauses fetching for the `Retry-After` time.
+- 🚦 One rate budget inside the API client covers **every** request bobctl makes: the live feed, token checks, account setup and read marks. Reads stay under 100 a minute and actions under 50, below the documented 120 and 60 per token. A `429` stops all calls until its `Retry-After` time; blocked calls are refused locally and never reach the server. UPLINK shows this minute's usage of both buckets.
 - 💾 Responses go through `~/.cache/bobctl`. On an error, the last known value stays on screen and UPLINK shows the error.
 - 🛡️ The API has no hull or energy. Hull is the hosting vessel's `operational_capacity`. Energy shows as `—`.
 

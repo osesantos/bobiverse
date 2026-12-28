@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,13 @@ type stubAccounts struct {
 	err       error
 	verifyErr error
 	meErr     error
+	markErr   error
+	marked    [][]int64
+}
+
+func (a *stubAccounts) MarkRead(_ context.Context, _ string, ids []int64) error {
+	a.marked = append(a.marked, ids)
+	return a.markErr
 }
 
 func (a *stubAccounts) Register(_ context.Context, email, name, tz string) (string, error) {
@@ -76,7 +84,7 @@ func drain(m *Model, cmd tea.Cmd) {
 	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy)) {
 		msg := cmd()
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -123,7 +131,7 @@ var t0 = time.Date(2026, 12, 28, 22, 0, 0, 0, time.UTC)
 
 func testLocal(dir string) Local {
 	cache := filepath.Join(dir, "cache")
-	return Local{ConfigDir: dir, Configs: localstate.Configs{Dir: dir}, StateDir: dir, CacheDir: cache, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(cache, func() time.Time { return t0 })}
+	return Local{Reads: localstate.ReadMarks{Dir: dir}, ConfigDir: dir, Configs: localstate.Configs{Dir: dir}, StateDir: dir, CacheDir: cache, Profiles: localstate.Profiles{Dir: dir}, Cache: localstate.NewCache(cache, func() time.Time { return t0 })}
 }
 
 func newModel(t *testing.T, keys *memKeys) *Model {
@@ -291,7 +299,7 @@ foreground = "#ffffff"
 	usePalette(Gruvbox)
 }
 
-func stub(m *Model) *stubAccounts { return m.accounts.(*stubAccounts) }
+func stub(m *Model) *stubAccounts { return m.api.(*stubAccounts) }
 
 func TestRegisterThenVerifyStoresToken(t *testing.T) {
 	keys := &memKeys{}
@@ -714,5 +722,102 @@ func TestTransmissionHeaderShowsFields(t *testing.T) {
 	}
 	if strings.Contains(out, "device ") || strings.Contains(out, "body=") {
 		t.Error("empty device and raw key=value must not show")
+	}
+}
+
+func inbox(ids ...int64) []game.Event {
+	var out []game.Event
+	for i, id := range ids {
+		out = append(out, game.Event{ID: fmt.Sprint(i, "-0"), Name: "message.new", Category: "message", Summary: fmt.Sprint("msg ", id), MessageID: id, CreatedAt: t0})
+	}
+	return out
+}
+
+// flush runs the batched read-mark flush the way its timer would.
+func flush(m *Model) {
+	_, cmd := m.Update(flushReadsMsg{})
+	drain(m, cmd)
+	if cmd != nil {
+		m.Update(cmd())
+	}
+}
+
+func TestOpeningMarksReadAndShowsCheck(t *testing.T) {
+	dir := t.TempDir()
+	m := newModelIn(dir, &memKeys{})
+	m.snap.Events = inbox(0)
+	m.snap.Events[0].MessageID = 0
+	send(m, "4")
+	if strings.Contains(screen(m), "✓") {
+		t.Fatal("nothing is read yet")
+	}
+	send(m, "enter", "esc")
+	if !strings.Contains(screen(m), "✓") {
+		t.Fatal("an opened message should show ✓")
+	}
+	if ids, _ := (localstate.ReadMarks{Dir: dir}).Load(); len(ids) != 1 {
+		t.Fatal("read mark should be saved")
+	}
+	again := newModelIn(dir, &memKeys{})
+	if !again.read[m.snap.Events[0].ID] {
+		t.Fatal("read marks should survive a restart")
+	}
+}
+
+func TestReadMarksAreBatchedIntoOneAction(t *testing.T) {
+	m := newModel(t, &memKeys{token: "tok"})
+	m.snap.Events = inbox(11, 22, 33)
+	send(m, "4", "enter", "esc", "j", "enter", "esc", "j", "enter", "esc", "k", "enter", "esc")
+	if n := len(stub(m).marked); n != 0 {
+		t.Fatalf("marks must wait for the batch, sent %d", n)
+	}
+	if !m.flushScheduled || len(m.pendingRead) != 3 {
+		t.Fatalf("pending = %v", m.pendingRead)
+	}
+	flush(m)
+	if got := stub(m).marked; len(got) != 1 || !slices.Equal(got[0], []int64{11, 22, 33}) {
+		t.Fatalf("want one POST with every id, got %v", got)
+	}
+}
+
+func TestRateLimitedBatchIsRequeued(t *testing.T) {
+	m := newModel(t, &memKeys{token: "tok"})
+	m.snap.Events = inbox(11)
+	stub(m).markErr = &replicant.APIError{Status: 429, Local: true}
+	send(m, "4", "enter", "esc")
+	flush(m)
+	if !slices.Equal(m.pendingRead, []int64{11}) || !m.flushScheduled {
+		t.Fatalf("a 429 should put the ids back for the next batch, pending = %v", m.pendingRead)
+	}
+	stub(m).markErr = nil
+	flush(m)
+	if len(m.pendingRead) != 0 || len(stub(m).marked) != 2 {
+		t.Fatal("the next flush should send them")
+	}
+}
+
+func TestNoSyncWithoutTokenOrInBobdMode(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Events = inbox(11)
+	send(m, "4", "enter", "esc")
+	if len(m.pendingRead) != 0 {
+		t.Fatal("no token, nothing to sync")
+	}
+	b := newModel(t, &memKeys{token: "tok"})
+	send(b, "5", "s", "4")
+	b.snap.Events = inbox(11)
+	send(b, "enter", "esc")
+	if len(b.pendingRead) != 0 {
+		t.Fatal("in bobd mode bobctl must not call the API itself")
+	}
+}
+
+func TestQuitFlushesPendingMarks(t *testing.T) {
+	m := newModel(t, &memKeys{token: "tok"})
+	m.snap.Events = inbox(11)
+	send(m, "4", "enter", "esc")
+	m.FlushReadsNow()
+	if len(stub(m).marked) != 1 {
+		t.Fatal("quitting should send pending marks")
 	}
 }

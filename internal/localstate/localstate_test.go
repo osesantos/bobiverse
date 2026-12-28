@@ -1,6 +1,7 @@
 package localstate
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -102,5 +103,27 @@ func TestConfigDefaultsAndRoundTrip(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(c.Dir, "config.json"), []byte(`{"source":"weird"}`), 0o600)
 	if got, _ := c.Load(); got != DefaultConfig {
 		t.Fatalf("unknown source should fall back to defaults, got %+v", got)
+	}
+}
+
+func TestReadMarks(t *testing.T) {
+	r := ReadMarks{Dir: t.TempDir()}
+	ids, err := r.Load()
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("empty = %v, %v", ids, err)
+	}
+	ids, _ = r.Add(ids, "1-0")
+	ids, _ = r.Add(ids, "1-0")
+	ids, _ = r.Add(ids, "2-0")
+	if got, _ := r.Load(); len(got) != 2 || got[1] != "2-0" || len(ids) != 2 {
+		t.Fatalf("loaded = %v", got)
+	}
+	maxReadMarks = 10
+	t.Cleanup(func() { maxReadMarks = 5000 })
+	for i := range maxReadMarks {
+		ids, _ = r.Add(ids, fmt.Sprint("x", i))
+	}
+	if len(ids) != maxReadMarks || ids[0] == "1-0" {
+		t.Fatal("the oldest marks should drop past the cap")
 	}
 }

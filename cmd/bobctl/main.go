@@ -35,7 +35,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	local := tui.Local{ConfigDir: cfgDir, Configs: localstate.Configs{Dir: cfgDir}, StateDir: state, CacheDir: cache, Profiles: localstate.Profiles{Dir: state}, Cache: localstate.NewCache(cache, time.Now)}
+	local := tui.Local{ConfigDir: cfgDir, Configs: localstate.Configs{Dir: cfgDir}, StateDir: state, CacheDir: cache, Profiles: localstate.Profiles{Dir: state}, Cache: localstate.NewCache(cache, time.Now), Reads: localstate.ReadMarks{Dir: state}}
 	api := replicant.New()
 	sources := func(cfg localstate.Config, token string) tui.Feed {
 		switch {
@@ -47,9 +47,10 @@ func main() {
 		return live.New(api, token, local.Cache, time.Now)
 	}
 	m := tui.New(sources, keyring{}, api, local, time.Now, tui.OmarchyDir())
-	defer m.Close()
-	if _, err := tea.NewProgram(m).Run(); err != nil {
-		m.Close()
+	_, err = tea.NewProgram(m).Run()
+	m.FlushReadsNow()
+	m.Close()
+	if err != nil {
 		fail(err)
 	}
 }

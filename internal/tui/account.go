@@ -16,12 +16,13 @@ import (
 	"github.com/osesantos/bobiverse/internal/replicant"
 )
 
-// Accounts is the unauthenticated part of the API used to obtain a token.
-type Accounts interface {
+// API is what the TUI calls on Replicant Space directly: account setup, token checks and marking messages read.
+type API interface {
 	Register(ctx context.Context, email, name, timezone string) (string, error)
 	Recover(ctx context.Context, email string) (string, error)
 	Verify(ctx context.Context, linkOrToken string) (replicant.Verification, error)
 	Me(ctx context.Context, token string) (replicant.Me, error)
+	MarkRead(ctx context.Context, token string, ids []int64) error
 }
 
 type accountMode int
@@ -255,7 +256,7 @@ func (m *Model) updateAccount(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *Model) submitAccount() tea.Cmd {
-	f, api := m.acct, m.accounts
+	f, api := m.acct, m.api
 	if f.stage == stageVerify {
 		link := f.inputs[0].Value()
 		return func() tea.Msg {
@@ -338,7 +339,7 @@ func (m *Model) accountResult(msg tea.Msg) tea.Cmd {
 
 // tryAsKey checks whether text pasted into Verify is really an API key, using one read-only call.
 func (m *Model) tryAsKey(input string, verifyErr error) tea.Cmd {
-	api, tok := m.accounts, strings.TrimSpace(input)
+	api, tok := m.api, strings.TrimSpace(input)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 		defer cancel()
@@ -352,7 +353,7 @@ func (m *Model) checkToken() tea.Cmd {
 	if m.token == "" {
 		return nil
 	}
-	api, tok := m.accounts, m.token
+	api, tok := m.api, m.token
 	m.checking = true
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)

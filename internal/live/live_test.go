@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/osesantos/bobiverse/internal/game"
 	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/replicant"
@@ -67,10 +65,9 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 }
 
 func newFeed(t *testing.T, api *fakeAPI, now *time.Time) *Feed {
-	client := &replicant.Client{BaseURL: api.srv.URL, HTTP: api.srv.Client()}
 	clock := func() time.Time { return *now }
+	client := &replicant.Client{BaseURL: api.srv.URL, HTTP: api.srv.Client()}
 	f := New(client, "tok", localstate.NewCache(t.TempDir(), clock), clock)
-	f.limit = rate.NewLimiter(rate.Inf, 0)
 	f.once.Do(func() {}) // tests drive Refresh themselves; never start the background loop
 	return f
 }
@@ -109,10 +106,16 @@ func TestMapsAPIIntoSnapshot(t *testing.T) {
 	}
 }
 
+// withBudget turns on the client's rate budget for tests that check usage or the 429 pause.
+func withBudget(f *Feed, now *time.Time) {
+	f.api.(*replicant.Client).Budget = replicant.NewBudget(func() time.Time { return *now })
+}
+
 func TestCacheAvoidsCallsWithinTTL(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	api := newFakeAPI(t)
 	f := newFeed(t, api, &now)
+	withBudget(f, &now)
 	f.Refresh(context.Background())
 	first := api.calls.Load()
 	if first != 7 {
@@ -156,6 +159,7 @@ func TestRateLimitPausesFetching(t *testing.T) {
 	api := newFakeAPI(t)
 	api.status.Store(429)
 	f := newFeed(t, api, &now)
+	withBudget(f, &now)
 	f.Refresh(context.Background())
 	after429 := api.calls.Load()
 	now = now.Add(10 * time.Second)
@@ -163,7 +167,7 @@ func TestRateLimitPausesFetching(t *testing.T) {
 	if api.calls.Load() != after429 {
 		t.Fatal("no calls should be made while paused by Retry-After")
 	}
-	if !strings.Contains(f.Snapshot(now).Sync.LastError, "rate limited") {
+	if s := f.Snapshot(now).Sync; !strings.Contains(s.LastError, "rate limited") || int64(s.APICalls) != after429 {
 		t.Fatal("pause should be visible")
 	}
 	api.status.Store(0)
@@ -211,7 +215,6 @@ func TestBackgroundLoopStartsAndStops(t *testing.T) {
 	api := newFakeAPI(t)
 	client := &replicant.Client{BaseURL: api.srv.URL, HTTP: api.srv.Client()}
 	f := New(client, "tok", localstate.NewCache(t.TempDir(), time.Now), time.Now)
-	f.limit = rate.NewLimiter(rate.Inf, 0)
 	f.Snapshot(time.Now())
 	deadline := time.Now().Add(2 * time.Second)
 	for api.calls.Load() == 0 && time.Now().Before(deadline) {
@@ -240,6 +243,9 @@ func TestMessageEventsReadAsText(t *testing.T) {
 	want := [][2]string{{"replicant", "46B758F7"}, {"message id", "1424618"}, {"message type", "account"}}
 	if !slices.Equal(f, want) {
 		t.Fatalf("fields = %v, want %v", f, want)
+	}
+	if messageID(p) != 1424618 || messageID(map[string]any{}) != 0 {
+		t.Fatal("message_id should map to MessageID")
 	}
 	if got := summary(map[string]any{"body": "First line\nsecond"}); got != "First line" {
 		t.Fatalf("without a title the summary is the first body line, got %q", got)

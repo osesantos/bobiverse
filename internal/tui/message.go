@@ -1,13 +1,19 @@
 package tui
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/localstate"
+	"github.com/osesantos/bobiverse/internal/replicant"
 )
 
 // messageView is the full-text popup for one COMMS event; offset is the first visible line.
@@ -16,12 +22,89 @@ type messageView struct {
 	offset int
 }
 
-func (m *Model) openMessage() {
+// readFlushDelay batches read marks so browsing several messages costs one action, not one each.
+const readFlushDelay = 5 * time.Second
+
+type flushReadsMsg struct{}
+
+type markedReadMsg struct {
+	ids []int64
+	err error
+}
+
+// openMessage shows the selected event and marks it read: locally always, and in the game for inbox messages.
+func (m *Model) openMessage() tea.Cmd {
 	events := m.filteredEvents()
 	if len(events) == 0 {
-		return
+		return nil
 	}
-	m.msg = &messageView{ev: events[clamp(m.commsAt, len(events))]}
+	ev := events[clamp(m.commsAt, len(events))]
+	m.msg = &messageView{ev: ev}
+	if m.read[ev.ID] {
+		return nil
+	}
+	ids, err := m.local.Reads.Add(m.readIDs, ev.ID)
+	if err != nil {
+		m.flash(fmt.Errorf("could not save the read mark: %w", err), "")
+	}
+	m.readIDs, m.read[ev.ID] = ids, true
+	return m.syncRead(ev)
+}
+
+// syncRead queues an inbox message to be marked read in the game; only the LOCAL source talks to the API itself.
+func (m *Model) syncRead(ev game.Event) tea.Cmd {
+	if ev.MessageID == 0 || m.token == "" || m.cfg.Source != localstate.SourceLocal {
+		return nil
+	}
+	return m.queueRead(ev.MessageID)
+}
+
+// queueRead adds ids to the pending batch and schedules one flush for the whole batch.
+func (m *Model) queueRead(ids ...int64) tea.Cmd {
+	for _, id := range ids {
+		if !slices.Contains(m.pendingRead, id) {
+			m.pendingRead = append(m.pendingRead, id)
+		}
+	}
+	if m.flushScheduled || len(m.pendingRead) == 0 {
+		return nil
+	}
+	m.flushScheduled = true
+	return tea.Tick(readFlushDelay, func(time.Time) tea.Msg { return flushReadsMsg{} })
+}
+
+// flushReads sends every pending mark in one POST /v1/messages/read.
+func (m *Model) flushReads() tea.Cmd {
+	m.flushScheduled = false
+	if len(m.pendingRead) == 0 || m.token == "" {
+		return nil
+	}
+	api, tok, ids := m.api, m.token, m.pendingRead
+	m.pendingRead = nil
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		return markedReadMsg{ids: ids, err: api.MarkRead(ctx, tok, ids)}
+	}
+}
+
+// markedRead requeues a rate-limited batch, which is safe because marking read twice changes nothing;
+// any other failure is shown and dropped, leaving the local marks in place.
+func (m *Model) markedRead(msg markedReadMsg) tea.Cmd {
+	switch {
+	case replicant.IsStatus(msg.err, 429):
+		return m.queueRead(msg.ids...)
+	case msg.err != nil:
+		m.flash(fmt.Errorf("could not mark messages read in the game: %w", msg.err), "")
+	}
+	return nil
+}
+
+// FlushReadsNow sends pending marks before quitting, waiting at most a few seconds.
+func (m *Model) FlushReadsNow() {
+	if cmd := m.flushReads(); cmd != nil {
+		cmd()
+	}
 }
 
 // messageBox returns the popup's outer size and the text width inside it.

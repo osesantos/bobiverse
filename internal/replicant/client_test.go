@@ -141,3 +141,69 @@ func TestGetAddsQueryAndBearer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMarkReadPostsIDs(t *testing.T) {
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string][]int64
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages/read" || r.Header.Get("Authorization") != "Bearer tok" || len(body["ids"]) != 1 || body["ids"][0] != 1424618 {
+			t.Errorf("unexpected %s %s %v", r.Method, r.URL.Path, body)
+		}
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	if err := c.MarkRead(context.Background(), "tok", []int64{1424618}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBudgetPausesEveryCallAfter429(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	var hits int
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	c.Budget = NewBudget(func() time.Time { return now })
+	_ = c.Get(context.Background(), "tok", "/v1/events", nil, &struct{}{})
+	err := c.MarkRead(context.Background(), "tok", []int64{1})
+	var ae *APIError
+	if hits != 1 || !errors.As(err, &ae) || ae.Status != 429 || !ae.Local {
+		t.Fatalf("after a 429 the next call, read or action, must not reach the server (hits=%d, err=%v)", hits, err)
+	}
+	now = now.Add(31 * time.Second)
+	_ = c.Get(context.Background(), "tok", "/v1/events", nil, &struct{}{})
+	if hits != 2 {
+		t.Fatal("calls should resume after Retry-After")
+	}
+}
+
+func TestBudgetCountsBucketsSeparately(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	c := server(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) })
+	c.Budget = NewBudget(func() time.Time { return now })
+	for range 3 {
+		_ = c.Get(context.Background(), "tok", "/v1/events", nil, &struct{}{})
+	}
+	_ = c.MarkRead(context.Background(), "tok", []int64{1})
+	if r, a := c.Usage(); r != 3 || a != 1 {
+		t.Fatalf("usage = %d reads, %d actions", r, a)
+	}
+	now = now.Add(61 * time.Second)
+	if r, a := c.Usage(); r != 0 || a != 0 {
+		t.Fatal("usage should only count the last minute")
+	}
+}
+
+func TestBudgetSpacesBursts(t *testing.T) {
+	b := NewBudget(time.Now)
+	start := time.Now()
+	for range 6 {
+		if err := b.wait(context.Background(), http.MethodPost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if time.Since(start) < 3*time.Second {
+		t.Fatal("6 actions with a burst of 3 should take about 3.6s")
+	}
+}

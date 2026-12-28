@@ -243,7 +243,11 @@ func (m *Model) commsLines(events []game.Event, n, cursor int) string {
 	for i := start; i < len(events) && len(rows) < n; i++ {
 		e := events[i]
 		st := categoryStyle(e.Category)
-		row := fmt.Sprintf("%s %s %s %s  %s", sMuted.Render(ago(m.now, e.CreatedAt)), st.Render("●"), st.Render(fmt.Sprintf("%-30s", e.Name)), sMuted.Render(e.DeviceCode), sText.Render(e.Summary))
+		mark := " "
+		if m.read[e.ID] {
+			mark = sGood.Render("✓")
+		}
+		row := fmt.Sprintf("%s %s %s %s %s  %s", mark, sMuted.Render(ago(m.now, e.CreatedAt)), st.Render("●"), st.Render(fmt.Sprintf("%-30s", e.Name)), sMuted.Render(e.DeviceCode), sText.Render(e.Summary))
 		switch {
 		case i == cursor:
 			row = sSel.Render("▸ ") + row
@@ -424,7 +428,7 @@ func (m *Model) uplinkView(h int) string {
 		sMuted.Render("Endpoint    ") + sText.Render("https://api.replicant.space/v1"),
 		sMuted.Render("Data source ") + m.sourceToggle(),
 		sMuted.Render("            ") + m.sourceNote(),
-		sMuted.Render("Rate budget ") + sText.Render("120 reads/min · 60 actions/min per token"),
+		sMuted.Render("Rate budget ") + m.budgetLine(),
 		"",
 	}
 	switch {
@@ -506,4 +510,16 @@ func resourceOrder(inv map[string]int) []string {
 	}
 	slices.Sort(extra)
 	return append(out, extra...)
+}
+
+// budgetLine shows this minute's use of both per-token buckets when the source reports it.
+func (m *Model) budgetLine() string {
+	s := m.snap.Sync
+	if s.ActionLimit == 0 {
+		return sText.Render("120 reads/min · 60 actions/min per token")
+	}
+	return fmt.Sprintf("reads %s %d/%d · actions %s %d/%d  %s",
+		gauge(1-float64(s.RateUsed)/float64(s.RateLimit), 6), s.RateUsed, s.RateLimit,
+		gauge(1-float64(s.ActionsUsed)/float64(s.ActionLimit), 6), s.ActionsUsed, s.ActionLimit,
+		sMuted.Render("this minute"))
 }

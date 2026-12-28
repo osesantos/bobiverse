@@ -64,6 +64,7 @@ type Event struct {
 	Summary    string
 	Detail     string      // full text for the message popup; may span many lines
 	Fields     [][2]string // extra label/value pairs shown in the popup header, in order
+	MessageID  int64       // inbox message behind a message event, 0 when none
 	CreatedAt  time.Time
 }
 
@@ -81,8 +82,10 @@ type Sync struct {
 	APICalls     int
 	CacheHits    int
 	CacheMisses  int
-	RateUsed     int
+	RateUsed     int // reads in the last minute
 	RateLimit    int
+	ActionsUsed  int // writes in the last minute
+	ActionLimit  int
 	EventsSeen   int
 	StreamCursor string
 	LastError    string

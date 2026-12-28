@@ -14,8 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/osesantos/bobiverse/internal/game"
 	"github.com/osesantos/bobiverse/internal/localstate"
 	"github.com/osesantos/bobiverse/internal/replicant"
@@ -33,14 +31,15 @@ var (
 )
 
 const (
-	readLimit    = 120
 	refreshEvery = 5 * time.Second
 	callTimeout  = 15 * time.Second
 )
 
 // Getter is the authenticated read the feed needs; *replicant.Client satisfies it.
+// Rate limiting lives in the client, shared with every other caller of the same token.
 type Getter interface {
 	Get(ctx context.Context, token, path string, query url.Values, out any) error
+	Usage() (reads, actions int)
 }
 
 // Feed refreshes in the background and hands out the latest snapshot without blocking.
@@ -49,14 +48,11 @@ type Feed struct {
 	token string
 	cache *localstate.Cache
 	clock func() time.Time
-	limit *rate.Limiter
 
-	mu          sync.Mutex
-	snap        game.Snapshot
-	calls       []time.Time
-	pausedUntil time.Time
-	hits, miss  int
-	apiCalls    int
+	mu         sync.Mutex
+	snap       game.Snapshot
+	hits, miss int
+	apiCalls   int
 
 	once   sync.Once
 	cancel context.CancelFunc
@@ -65,12 +61,8 @@ type Feed struct {
 
 // New returns a feed that starts fetching on the first Snapshot call.
 func New(api Getter, token string, cache *localstate.Cache, clock func() time.Time) *Feed {
-	f := &Feed{
-		api: api, token: token, cache: cache, clock: clock,
-		limit: rate.NewLimiter(rate.Every(600*time.Millisecond), 5),
-		done:  make(chan struct{}),
-	}
-	f.snap.Sync = game.Sync{Source: "local", RateLimit: readLimit}
+	f := &Feed{api: api, token: token, cache: cache, clock: clock, done: make(chan struct{})}
+	f.snap.Sync = game.Sync{Source: "local", RateLimit: replicant.ReadLimit}
 	return f
 }
 
@@ -80,7 +72,8 @@ func (f *Feed) Snapshot(time.Time) game.Snapshot {
 	defer f.mu.Unlock()
 	s := f.snap
 	s.Sync.APICalls, s.Sync.CacheHits, s.Sync.CacheMisses = f.apiCalls, f.hits, f.miss
-	s.Sync.RateUsed = f.recentCalls(f.clock())
+	s.Sync.RateUsed, s.Sync.ActionsUsed = f.api.Usage()
+	s.Sync.ActionLimit = replicant.ActionLimit
 	return s
 }
 
@@ -114,7 +107,7 @@ func (f *Feed) Refresh(ctx context.Context) {
 	s, err := f.build(ctx)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	s.Sync.Source, s.Sync.RateLimit = "local", readLimit
+	s.Sync.Source, s.Sync.RateLimit = "local", replicant.ReadLimit
 	s.Sync.Connected = err == nil
 	s.Sync.LastSync = f.snap.Sync.LastSync
 	if err == nil {
@@ -127,13 +120,6 @@ func (f *Feed) Refresh(ctx context.Context) {
 	}
 	f.snap = s
 }
-
-func (f *Feed) recentCalls(now time.Time) int {
-	f.calls = slices.DeleteFunc(f.calls, func(t time.Time) bool { return now.Sub(t) > time.Minute })
-	return len(f.calls)
-}
-
-var errPaused = errors.New("rate limited by Replicant Space, waiting")
 
 // fetch reads key from the cache, calling the API only when the entry is missing or stale.
 // On an API error it falls back to the stale value, so the screen keeps the last known state.
@@ -167,25 +153,13 @@ func (f *Feed) count(hit bool) {
 }
 
 func (f *Feed) call(ctx context.Context, path string, q url.Values, out any) error {
-	f.mu.Lock()
-	paused := f.clock().Before(f.pausedUntil)
-	f.mu.Unlock()
-	if paused {
-		return errPaused
-	}
-	if err := f.limit.Wait(ctx); err != nil {
-		return err
-	}
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	err := f.api.Get(cctx, f.token, path, q, out)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.apiCalls++
-	f.calls = append(f.calls, f.clock())
-	var ae *replicant.APIError
-	if errors.As(err, &ae) && ae.Status == 429 {
-		f.pausedUntil = f.clock().Add(max(ae.RetryAfter, 10*time.Second))
+	if ae := (*replicant.APIError)(nil); !errors.As(err, &ae) || !ae.Local {
+		f.mu.Lock()
+		f.apiCalls++
+		f.mu.Unlock()
 	}
 	return err
 }
@@ -355,6 +329,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 		s.Events = append(s.Events, game.Event{
 			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode,
 			Summary: summary(e.Payload), Detail: detail(e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, e.Payload),
+			MessageID: messageID(e.Payload),
 			CreatedAt: parseTime(e.CreatedAt),
 		})
 	}
@@ -543,6 +518,14 @@ func scalar(v any) (string, bool) {
 	default:
 		return fmt.Sprint(v), true
 	}
+}
+
+// messageID is the inbox id a message event points at, or 0.
+func messageID(p map[string]any) int64 {
+	if v, ok := p["message_id"].(float64); ok && v > 0 {
+		return int64(v)
+	}
+	return 0
 }
 
 func first(vals ...string) string {

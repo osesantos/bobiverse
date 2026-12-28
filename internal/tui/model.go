@@ -47,6 +47,7 @@ type Local struct {
 	CacheDir  string
 	Profiles  ProfileStore
 	Cache     *localstate.Cache
+	Reads     localstate.ReadMarks
 }
 
 // KeyStore persists the API token outside the repo and outside config files.
@@ -74,14 +75,14 @@ var commsFilters = []string{"all", "system", "travel", "mining", "print", "scan"
 type tickMsg time.Time
 
 type Model struct {
-	feed     Feed
-	sources  Sources
-	cfg      localstate.Config
-	keys     KeyStore
-	accounts Accounts
-	local    Local
-	profile  localstate.Profile
-	clock    func() time.Time
+	feed    Feed
+	sources Sources
+	cfg     localstate.Config
+	keys    KeyStore
+	api     API
+	local   Local
+	profile localstate.Profile
+	clock   func() time.Time
 
 	themeDir string
 	themes   <-chan struct{}
@@ -97,30 +98,39 @@ type Model struct {
 	commsAt    int
 	commsScope int
 
-	token         string
-	keyErr        string
-	input         textinput.Model
-	editing       bool
-	confirmDelete bool
-	acct          *accountForm
-	msg           *messageView
-	checking      bool
-	status        string
-	statusUntil   time.Time
+	token          string
+	keyErr         string
+	input          textinput.Model
+	editing        bool
+	confirmDelete  bool
+	acct           *accountForm
+	msg            *messageView
+	readIDs        []string
+	read           map[string]bool
+	pendingRead    []int64
+	flushScheduled bool
+	checking       bool
+	status         string
+	statusUntil    time.Time
 }
 
 // New builds the model; themeDir is the Omarchy state dir, or "" to keep the built-in palette.
-func New(sources Sources, keys KeyStore, accounts Accounts, local Local, clock func() time.Time, themeDir string) *Model {
+func New(sources Sources, keys KeyStore, api API, local Local, clock func() time.Time, themeDir string) *Model {
 	usePalette(ResolvePalette(themeDir))
 	in := textinput.New()
 	in.Placeholder = "paste your Replicant Space API token"
 	in.EchoMode = textinput.EchoPassword
 	in.EchoCharacter = '•'
 	in.CharLimit = 256
-	m := &Model{sources: sources, keys: keys, accounts: accounts, local: local, clock: clock, input: in, themeDir: themeDir}
+	m := &Model{sources: sources, keys: keys, api: api, local: local, clock: clock, input: in, themeDir: themeDir}
 	m.now = clock()
 	m.cfg, _ = local.Configs.Load()
 	m.profile, _ = local.Profiles.Load()
+	m.readIDs, _ = local.Reads.Load()
+	m.read = make(map[string]bool, len(m.readIDs))
+	for _, id := range m.readIDs {
+		m.read[id] = true
+	}
 	m.loadToken()
 	return m
 }
@@ -188,6 +198,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		m.snap = m.feed.Snapshot(m.now)
 		return m, tick()
+	case flushReadsMsg:
+		return m, m.flushReads()
+	case markedReadMsg:
+		return m, m.markedRead(msg)
 	case tokenCheckedMsg:
 		m.checking = false
 		m.tokenChecked(msg)
@@ -245,8 +259,7 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 		}
 	case "enter", "a":
 		if m.tab == tabComms && k == "enter" {
-			m.openMessage()
-			return nil
+			return m.openMessage()
 		}
 		if m.tab == tabUplink {
 			m.editing = true
