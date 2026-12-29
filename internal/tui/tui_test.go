@@ -2220,3 +2220,19 @@ func TestMapLabelsExploredAndSelectedStars(t *testing.T) {
 		t.Fatalf("explored and selected stars should be named on the map too:\n%s", out)
 	}
 }
+
+func TestSelectedStarIsBracketedOnBothSides(t *testing.T) {
+	m, _ := commandModel(t)
+	galaxy(m)
+	send(m, "3", "down")
+	for range 8 {
+		if out := ansi.Strip(screen(m)); strings.Contains(out, "[·") || strings.Contains(out, "[◉") {
+			if !strings.Contains(out, "KENUEL]") {
+				t.Fatalf("the selected star should be closed with ]:\n%s", out)
+			}
+			return
+		}
+		m.frame++
+	}
+	t.Fatal("the selection never blinked on")
+}

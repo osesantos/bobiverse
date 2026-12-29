@@ -438,6 +438,9 @@ func (m *Model) starfield(w, h int, target string) string {
 				grid[y][x+2+j] = label.Render(string(c))
 			}
 		}
+		if end := x + 2 + len([]rune(s.Designation)); s.Designation == target && end < w && m.blink() {
+			grid[y][end] = sPrimary.Render("]")
+		}
 	}
 	rows := make([]string, h)
 	for y, r := range grid {
