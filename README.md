@@ -102,6 +102,22 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 - 🚫 Commands need LOCAL mode and a token. In BOBD mode, bobd will own writes.
 - 🤖 The catalogue lives in `internal/commands` as plain data, ready to become an agent tool list.
 
+## Star systems
+
+On STARMAP, `enter` opens the selected star's SYSTEM view. `esc` goes back.
+
+```
+✹ ━━━━●━━━━━━━━━━━◉━⁘⁘⁘⁘⁘━━━━◍━━━━━━━━┊━━━━━━━━━━━━━━━━━━━━⋯⋯⋯
+       1          2 [BELT-1]  3       KUIPER                OORT
+       ▲                      ···
+```
+
+- 🪐 One orbit line on a log scale, so a planet at 0.08 AU and the Oort cloud at 2,676 AU fit together. The habitable zone is shaded above.
+- 🔭 `←`/`→` picks a body. Its panel shows type, distance, moons, salvage and belt resources as gauges. The system panel shows the star, habitable zone, entry point, life, mining bonus, stations and shops.
+- ▲ marks your replicants; dots under a planet are its moons.
+- 🚀 `a` on a body offers travel there, with the destination filled in, and scan when the system is unscanned.
+- 💾 Data comes from `GET /v1/locations/{STAR}`, cached 10 minutes. A scan clears that entry, and its result offers `v` to open the map.
+
 ## Reading messages
 
 On COMMS, `enter` opens the selected event in a scrollable popup and marks it read with ✓.

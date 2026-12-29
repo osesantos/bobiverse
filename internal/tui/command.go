@@ -30,6 +30,9 @@ type cmdPopup struct {
 	scope         commands.Scope
 	target, label string
 	replicantCode string
+	star          string            // the replicant's system, refreshed after a scan
+	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
+	offset        int               // first visible line when the popup scrolls
 	options       []commands.Command
 	filter        string
 	pick          int
@@ -99,7 +102,7 @@ func (m *Model) openCommands() {
 	if !ok {
 		return
 	}
-	p := &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code, replicantCode: r.Code, options: commands.For(commands.Replicant, nil)}
+	p := &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code, replicantCode: r.Code, star: r.Star, options: commands.For(commands.Replicant, nil)}
 	if m.fleetDev {
 		d, ok := m.selectedDevice()
 		if !ok {
@@ -118,6 +121,7 @@ func (p *cmdPopup) choose(c commands.Command) tea.Cmd {
 		in := textinput.New()
 		in.Placeholder = a.Hint
 		in.SetWidth(40)
+		in.SetValue(p.prefill[a.Name])
 		p.inputs[i] = in
 	}
 	if len(c.Args) == 0 {
@@ -156,6 +160,16 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 	if k == "esc" || (p.stage == stageDone && k == "enter") {
 		m.cmdp = nil
 		return nil
+	}
+	if p.stage == stageDone && k == "v" && p.cmd.Name == "scan" && p.err == "" {
+		m.cmdp = nil
+		return m.openSystem(p.star)
+	}
+	if p.stage == stageDone || (p.stage == stageReview && p.cmd.Tier != commands.Irreversible) {
+		if step := map[string]int{"j": 1, "down": 1, "k": -1, "up": -1, "pgdown": 10, "pgup": -10}[k]; step != 0 {
+			p.offset = max(p.offset+step, 0)
+			return nil
+		}
 	}
 	if p.busy {
 		return nil
@@ -287,7 +301,11 @@ func (m *Model) commandResult(msg tea.Msg) {
 		}
 		p.result = pretty(msg.out)
 		if inv, ok := m.feed.(Invalidator); ok {
-			inv.Invalidate(p.cmd.Invalidates(p.replicantCode)...)
+			keys := p.cmd.Invalidates(p.replicantCode)
+			if p.cmd.Name == "scan" && p.star != "" {
+				keys = append(keys, "systems/"+p.star)
+			}
+			inv.Invalidate(keys...)
 		}
 		m.flash(nil, fmt.Sprintf("%s sent to %s", p.cmd.Name, p.label))
 	}
@@ -373,10 +391,15 @@ func (m *Model) commandOverlay(h int) string {
 			hints = "y send · esc cancel"
 		}
 	case stageDone:
-		if p.err == "" {
-			lines = append(lines, sGood.Render("✔ "+p.cmd.Name+" sent"), "", sText.Render(ansi.Wrap(p.result, textW, " ,")))
-		}
 		hints = "enter or esc close"
+		if p.err == "" {
+			lines = append(lines, sGood.Render("✔ "+p.cmd.Name+" sent"))
+			if p.cmd.Name == "scan" {
+				lines = append(lines, "", sPrimary.Render("v")+sMuted.Render(" view the system map"))
+				hints = "v view system · enter or esc close"
+			}
+			lines = append(lines, "", sText.Render(ansi.Wrap(p.result, textW, " ,")))
+		}
 	}
 	if p.busy && p.stage != stageReview {
 		lines = append(lines, "", sInfo.Render("◐ sending…"))
@@ -384,8 +407,20 @@ func (m *Model) commandOverlay(h int) string {
 	if p.err != "" {
 		lines = append(lines, "", sBad.Width(textW).Render("✘ "+p.err))
 	}
-	lines = append(lines, "", sMuted.Render(hints))
 	body := strings.Split(strings.Join(lines, "\n"), "\n")
-	boxH := min(len(body)+2, h)
-	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel(title, strings.Join(body, "\n"), w, boxH, true))
+	footer := []string{"", sMuted.Render(hints)}
+	visible := h - 2 - len(footer)
+	if total := len(body); total > visible {
+		last := total - visible
+		p.offset = min(p.offset, last)
+		shown := fit(strings.Join(body[p.offset:p.offset+visible], "\n"), textW-2, visible)
+		bar := scrollbar(len(body), visible, p.offset)
+		for i := range shown {
+			shown[i] += " " + bar[i]
+		}
+		body = shown
+		footer[1] = sMuted.Render(fmt.Sprintf("%s · j/k scroll   %d–%d of %d", hints, p.offset+1, p.offset+visible, total))
+	}
+	body = append(body, footer...)
+	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel(title, strings.Join(body, "\n"), w, len(body)+2, true))
 }

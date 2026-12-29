@@ -116,6 +116,10 @@ func (m *Model) footer() string {
 		hints = [][2]string{{"j/k", "scroll"}, {"pgup/pgdn", "page"}, {"esc", "close"}}
 	case m.cmdp != nil:
 		hints = [][2]string{{"esc", "close"}}
+	case m.tab == tabStarmap && m.sysv != nil:
+		hints = [][2]string{{"←/→", "body"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-5", "station"}}
+	case m.tab == tabStarmap:
+		hints = append(hints, [2]string{"enter", "open system"})
 	case m.tab == tabFleet && m.fleetDev:
 		hints = [][2]string{{"j/k", "device"}, {"a", "device commands"}, {"esc", "back to replicants"}}
 	case m.tab == tabFleet:
@@ -320,6 +324,12 @@ func (m *Model) fleetView(h int) string {
 // ── STARMAP ───────────────────────────────────────────────────────────
 
 func (m *Model) starmapView(h int) string {
+	if m.cmdp != nil {
+		return m.commandOverlay(h)
+	}
+	if m.sysv != nil {
+		return m.systemScreen(h)
+	}
 	sideW := 38
 	mapW := m.w - sideW
 	visited := visitedStars(m.snap)

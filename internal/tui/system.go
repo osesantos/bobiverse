@@ -1,0 +1,370 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/osesantos/bobiverse/internal/commands"
+	"github.com/osesantos/bobiverse/internal/game"
+)
+
+// SystemSource is implemented by feeds that can describe a star system.
+type SystemSource interface {
+	System(ctx context.Context, star string) (game.System, error)
+}
+
+// systemView is the SYSTEM drill-down from STARMAP; body indexes sys.Bodies.
+type systemView struct {
+	star    string
+	sys     game.System
+	loading bool
+	err     string
+	body    int
+}
+
+type systemLoadedMsg struct {
+	star string
+	sys  game.System
+	err  error
+}
+
+func (m *Model) openSystem(star string) tea.Cmd {
+	m.tab, m.sysv = tabStarmap, &systemView{star: star, loading: true}
+	src, ok := m.feed.(SystemSource)
+	if !ok {
+		m.sysv.loading, m.sysv.err = false, "system details are not available from this data source yet"
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		sys, err := src.System(ctx, star)
+		return systemLoadedMsg{star: star, sys: sys, err: err}
+	}
+}
+
+func (m *Model) systemLoaded(msg systemLoadedMsg) {
+	v := m.sysv
+	if v == nil || v.star != msg.star {
+		return
+	}
+	v.loading, v.sys, v.err = false, msg.sys, ""
+	if msg.err != nil {
+		v.err = msg.err.Error()
+	}
+	v.body = clamp(v.body, len(v.sys.Bodies))
+}
+
+func (m *Model) updateSystem(k string) tea.Cmd {
+	v := m.sysv
+	switch k {
+	case "esc":
+		m.sysv = nil
+	case "left", "h", "k", "up":
+		v.body = clamp(v.body-1, len(v.sys.Bodies))
+	case "right", "l", "j", "down":
+		v.body = clamp(v.body+1, len(v.sys.Bodies))
+	case "r":
+		return m.openSystem(v.star)
+	case "a":
+		return m.systemCommands()
+	case "tab", "shift+tab", "q", "ctrl+c":
+		return m.updateKeys(k)
+	}
+	return nil
+}
+
+// systemCommands offers travel to the selected body for the selected replicant, plus a scan when the system is unscanned.
+func (m *Model) systemCommands() tea.Cmd {
+	v := m.sysv
+	if why := m.canCommand(); why != "" {
+		m.flash(fmt.Errorf("%s", why), "")
+		return nil
+	}
+	r, ok := m.selected()
+	if !ok || len(v.sys.Bodies) == 0 {
+		return nil
+	}
+	b := v.sys.Bodies[v.body]
+	opts := []commands.Command{}
+	for _, c := range commands.For(commands.Replicant, nil) {
+		if c.Name == "travel" || (c.Name == "scan" && !v.sys.Scanned && r.Star == v.star) {
+			opts = append(opts, c)
+		}
+	}
+	m.cmdp = &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code + " → " + b.Designation,
+		replicantCode: r.Code, star: r.Star, options: opts, prefill: map[string]string{"destination": b.Designation}}
+	return nil
+}
+
+// orrery draws the system on one log-scaled line: habitable zone, orbit, labels, then replicants and moons.
+func (m *Model) orrery(w int) string {
+	v := m.sysv
+	s := v.sys
+	if len(s.Bodies) == 0 {
+		return sMuted.Render("no bodies reported for this system")
+	}
+	lo := s.Bodies[0].AU
+	if s.HabInner > 0 {
+		lo = min(lo, s.HabInner)
+	}
+	hi := s.Bodies[len(s.Bodies)-1].AU
+	lo, hi = math.Log10(max(lo*0.6, 1e-3)), math.Log10(hi*1.15)
+	col := func(au float64) int {
+		return min(4+int((math.Log10(max(au, 1e-3))-lo)/(hi-lo)*float64(w-6)), w-1)
+	}
+
+	rows := make([][]string, 4)
+	for i := range rows {
+		rows[i] = make([]string, w)
+		for x := range rows[i] {
+			rows[i][x] = " "
+		}
+	}
+	for x := 2; x < w; x++ {
+		rows[1][x] = sMuted.Render("━")
+	}
+	rows[1][0] = sPrimary.Render("✹")
+	if s.HabOuter > s.HabInner {
+		for x := col(s.HabInner); x <= col(s.HabOuter); x++ {
+			rows[0][x] = sGood.Render("░")
+		}
+	}
+
+	taken := map[int]bool{}
+	place := func(x int) int {
+		for x < w-1 && taken[x] {
+			x++
+		}
+		taken[x] = true
+		return x
+	}
+	starPrefix := s.Star + "-"
+	for i, b := range s.Bodies {
+		selected := i == v.body
+		style := bodyStyle(b)
+		if selected {
+			style = sSel
+		}
+		x := place(col(b.AU))
+		switch b.Kind {
+		case game.Belt:
+			end := max(col(b.AUOuter), x+2)
+			for c := x; c <= min(end, w-1); c++ {
+				rows[1][c] = style.Render("⁘")
+				taken[c] = true
+			}
+		case game.Oort:
+			for c := x; c < w; c++ {
+				rows[1][c] = style.Render("⋯")
+			}
+		default:
+			rows[1][x] = style.Render(bodyGlyph(b))
+		}
+		label := strings.TrimPrefix(b.Designation, starPrefix)
+		if selected && m.blink() {
+			label = "[" + label + "]"
+		}
+		if fits(rows[2], x, len(label)) || selected {
+			for j, ch := range label {
+				if x+j < w {
+					rows[2][x+j] = map[bool]lipgloss.Style{true: sPrimary, false: sMuted}[selected].Render(string(ch))
+				}
+			}
+		}
+		here := m.replicantsAt(b.Designation)
+		switch {
+		case len(here) > 0:
+			rows[3][x] = sInfo.Render("▲")
+		case b.Moons > 0:
+			for j := range min(b.Moons, 3) {
+				if x+j < w {
+					rows[3][x+j] = sMuted.Render("·")
+				}
+			}
+		}
+	}
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = strings.Join(r, "")
+	}
+	return strings.Join(out, "\n")
+}
+
+func fits(row []string, x, n int) bool {
+	if x+n > len(row) {
+		return false
+	}
+	for j := max(x-1, 0); j < min(x+n+1, len(row)); j++ {
+		if row[j] != " " {
+			return false
+		}
+	}
+	return true
+}
+
+func bodyGlyph(b game.Body) string {
+	switch {
+	case b.Kind == game.Kuiper:
+		return "┊"
+	case strings.Contains(b.Type, "gas"):
+		return "◍"
+	case strings.Contains(b.Type, "ice"):
+		return "○"
+	case strings.Contains(b.Type, "ocean"):
+		return "◉"
+	}
+	return "●"
+}
+
+func bodyStyle(b game.Body) lipgloss.Style {
+	switch {
+	case b.Habitable:
+		return sGood
+	case b.Kind == game.Belt:
+		return sWarn
+	case b.Kind == game.Kuiper || b.Kind == game.Oort:
+		return sInfo
+	case !b.Scanned:
+		return sMuted
+	}
+	return sText
+}
+
+// replicantsAt names the replicants whose location is the body or a point on it, such as a Lagrange point.
+func (m *Model) replicantsAt(designation string) []string {
+	var out []string
+	for _, r := range m.snap.Replicants {
+		if r.Location == designation || strings.HasPrefix(r.Location, designation+"-") {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
+
+// levelBars turns a resource level word, or a number from a belt scan, into a short gauge.
+func levelBars(level string) string {
+	n, known := map[string]int{"none": 0, "trace": 1, "low": 1, "moderate": 2, "medium": 2, "high": 3, "abundant": 4, "very_high": 4}[level]
+	if _, err := strconv.ParseFloat(level, 64); err == nil {
+		return sText.Render(level)
+	}
+	if !known {
+		return sMuted.Render(level)
+	}
+	return levelStyle(float64(n)/4).Render(strings.Repeat("▰", n)) + sMuted.Render(strings.Repeat("▱", 4-n)) + " " + sMuted.Render(level)
+}
+
+func (m *Model) bodyDetail() string {
+	v := m.sysv
+	if len(v.sys.Bodies) == 0 {
+		return ""
+	}
+	b := v.sys.Bodies[v.body]
+	title := b.Designation
+	if b.Name != "" {
+		title += "  " + b.Name
+	}
+	where := fmt.Sprintf("%.2f AU", b.AU)
+	if b.Kind == game.Belt {
+		where = fmt.Sprintf("%.2f–%.2f AU", b.AU, b.AUOuter)
+	}
+	yes := func(ok bool, y, n string) string {
+		if ok {
+			return sGood.Render(y)
+		}
+		return sMuted.Render(n)
+	}
+	lines := []string{
+		sPrimary.Render(title),
+		sMuted.Render("type      ") + sText.Render(strings.ReplaceAll(b.Type, "_", " ")) + sMuted.Render(" · "+where),
+	}
+	if b.Kind == game.Planet {
+		lines = append(lines,
+			sMuted.Render("habitable ")+yes(b.Habitable, "✓ in the habitable zone", "no"),
+			sMuted.Render("scanned   ")+yes(b.Scanned, "✓", "not yet — survey it with a drone"),
+			sMuted.Render("moons     ")+sText.Render(fmt.Sprint(b.Moons)),
+		)
+		if b.Salvage > 0 {
+			lines = append(lines, sMuted.Render("salvage   ")+sWarn.Render(fmt.Sprintf("%d site(s)", b.Salvage)))
+		}
+	}
+	if b.Density != "" {
+		lines = append(lines, sMuted.Render("density   ")+sText.Render(b.Density))
+	}
+	if len(b.Resources) > 0 {
+		lines = append(lines, "")
+		for _, r := range b.Resources {
+			lines = append(lines, fmt.Sprintf("%-11s %s", r[0], levelBars(r[1])))
+		}
+	}
+	if here := m.replicantsAt(b.Designation); len(here) > 0 {
+		lines = append(lines, "", sInfo.Render("▲ "+strings.Join(here, ", ")+" here"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) systemSummary() string {
+	s := m.sysv.sys
+	planets, scanned := 0, 0
+	for _, b := range s.Bodies {
+		if b.Kind == game.Planet {
+			planets++
+			if b.Scanned {
+				scanned++
+			}
+		}
+	}
+	scan := sGood.Render("✓ scanned")
+	if !s.Scanned {
+		scan = sWarn.Render("not scanned — a replicant here can scan it (a)")
+	}
+	life := sMuted.Render("none detected")
+	if s.Life {
+		life = sGood.Render("✓ life detected")
+	}
+	lines := []string{
+		sMuted.Render("star        ") + sText.Render(fmt.Sprintf("%s-type · %d K", s.Spectral, s.TempK)),
+		sMuted.Render("habitable   ") + sText.Render(fmt.Sprintf("%.2f–%.2f AU", s.HabInner, s.HabOuter)),
+		sMuted.Render("system      ") + scan,
+		sMuted.Render("planets     ") + sText.Render(fmt.Sprintf("%d (%d surveyed)", planets, scanned)),
+		sMuted.Render("entry point ") + sText.Render(s.EntryPoint),
+		sMuted.Render("life        ") + life,
+		sMuted.Render("mining      ") + sText.Render(fmt.Sprintf("+%.0f%% bonus", s.MiningBonus)),
+	}
+	for _, row := range []struct {
+		label string
+		xs    []string
+	}{{"stations    ", s.Stations}, {"shops       ", s.Shops}, {"events      ", s.Events}} {
+		if len(row.xs) > 0 {
+			lines = append(lines, sMuted.Render(row.label)+sText.Render(strings.Join(row.xs, ", ")))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) systemScreen(h int) string {
+	v := m.sysv
+	title := "SYSTEM · " + v.star
+	switch {
+	case v.loading:
+		return panel(title, sInfo.Render("◐ reading system data…"), m.w, h, true)
+	case v.err != "" && len(v.sys.Bodies) == 0:
+		return panel(title, sBad.Width(m.w-6).Render("✘ "+v.err), m.w, h, true)
+	}
+	orreryH := 6
+	map_ := panel(title+" · "+v.sys.Spectral+"-type", m.orrery(m.w-4), m.w, orreryH, true)
+	half := m.w / 2
+	body := "BODY"
+	if len(v.sys.Bodies) > 0 {
+		body = strings.ToUpper(string(v.sys.Bodies[v.body].Kind))
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, map_, lipgloss.JoinHorizontal(lipgloss.Top,
+		panel(body, m.bodyDetail(), half, h-orreryH, false),
+		panel("SYSTEM", m.systemSummary(), m.w-half, h-orreryH, false)))
+}

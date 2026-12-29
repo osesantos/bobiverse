@@ -101,10 +101,10 @@ func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error)
 
 // drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
 func drain(m *Model, cmd tea.Cmd) {
-	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy)) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && m.sysv.loading)) {
 		msg := cmd()
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -127,6 +127,8 @@ func send(m *Model, keys ...string) {
 			msg = tea.KeyPressMsg{Code: tea.KeyRight}
 		case "down":
 			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		case "left":
+			msg = tea.KeyPressMsg{Code: tea.KeyLeft}
 		case "up":
 			msg = tea.KeyPressMsg{Code: tea.KeyUp}
 		default:
@@ -854,6 +856,10 @@ type invalidatingFeed struct {
 
 func (f *invalidatingFeed) Invalidate(keys ...string) { f.keys = append(f.keys, keys...) }
 
+func (f *invalidatingFeed) System(ctx context.Context, star string) (game.System, error) {
+	return f.Feed.(SystemSource).System(ctx, star)
+}
+
 func commandModel(t *testing.T) (*Model, *invalidatingFeed) {
 	m := newModel(t, &memKeys{token: "tok"})
 	f := &invalidatingFeed{Feed: m.feed}
@@ -1008,5 +1014,109 @@ func TestFleetColumnsAlign(t *testing.T) {
 	}
 	if len(taskCols) != 2 || taskCols[0] != taskCols[1] {
 		t.Fatalf("TASK header and Riker's task should start in the same column, got %v", taskCols)
+	}
+}
+
+func TestStarmapOpensSystemView(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "3", "enter")
+	if m.sysv == nil || m.sysv.loading || len(m.sysv.sys.Bodies) < 5 {
+		t.Fatal("enter on a visited star should load its system")
+	}
+	out := screen(m)
+	for _, want := range []string{"SYSTEM · SOL", "✹", "━", "KUIPER", "habitable", "entry point"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("system view missing %q", want)
+		}
+	}
+	first := m.sysv.sys.Bodies[0].Designation
+	if !strings.Contains(out, first) {
+		t.Fatal("the first body should be selected and described")
+	}
+	send(m, "right", "right")
+	if m.sysv.body != 2 || !strings.Contains(screen(m), m.sysv.sys.Bodies[2].Designation) {
+		t.Fatal("right should move to the next body")
+	}
+	send(m, "tab")
+	if m.tab != tabComms {
+		t.Fatal("tab should still switch stations")
+	}
+	send(m, "3", "esc")
+	if m.sysv != nil {
+		t.Fatal("esc should go back to the starmap")
+	}
+}
+
+func TestSystemViewWithoutSystemSource(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.feed = struct{ Feed }{m.feed}
+	send(m, "3", "enter")
+	if !strings.Contains(screen(m), "not available from this data source") {
+		t.Fatal("a feed without systems should say so")
+	}
+}
+
+func TestTravelFromSystemIsPrefilled(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "3", "enter", "right", "right")
+	body := m.sysv.sys.Bodies[2].Designation
+	send(m, "a")
+	if m.cmdp == nil || names(m.cmdp.options)[0] != "travel" {
+		t.Fatal("a in the system view should offer travel")
+	}
+	send(m, "enter", "enter")
+	p := stub(m).posts
+	if len(p) != 1 || p[0].body["destination"] != body || p[0].body["dry_run"] != true {
+		t.Fatalf("travel should be prefilled with %s and dry-run first, posts = %+v", body, p)
+	}
+}
+
+func TestScanResultOffersSystemAndRefreshesIt(t *testing.T) {
+	m, feed := commandModel(t)
+	send(m, "2", "a")
+	typeText(m, "scan")
+	send(m, "enter", "y")
+	if !slices.Contains(feed.keys, "systems/SOL") || !strings.Contains(screen(m), "view the system map") {
+		t.Fatalf("scan should invalidate the system and offer the map, keys = %v", feed.keys)
+	}
+	send(m, "v")
+	if m.cmdp != nil || m.sysv == nil || m.sysv.star != "SOL" || m.tab != tabStarmap {
+		t.Fatal("v should open SOL's system view")
+	}
+}
+
+func TestLongCommandResultScrolls(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a")
+	typeText(m, "scan")
+	send(m, "enter", "y")
+	m.cmdp.result = strings.Repeat("line\n", 200)
+	out := screen(m)
+	if !strings.Contains(out, "j/k scroll") || !strings.Contains(out, "┃") {
+		t.Fatal("a long result should scroll with a scrollbar")
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if ansi.StringWidth(l) > 140 {
+			t.Fatal("scrolling popup overflowed the screen")
+		}
+	}
+	send(m, "j", "j")
+	if m.cmdp.offset != 2 {
+		t.Fatalf("offset = %d", m.cmdp.offset)
+	}
+}
+
+func TestOrreryOrdersBodiesOutwards(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.sysv = &systemView{star: "X", sys: game.System{Star: "X", HabInner: 0.7, HabOuter: 1.2, Bodies: []game.Body{
+		{Designation: "X-1", Kind: game.Planet, Type: "terrestrial", AU: 0.08},
+		{Designation: "X-BELT-1", Kind: game.Belt, AU: 1.06, AUOuter: 1.6},
+		{Designation: "X-KUIPER", Kind: game.Kuiper, AU: 19},
+		{Designation: "X-OORT", Kind: game.Oort, AU: 2675},
+	}}}
+	orbit := strings.Split(ansi.Strip(m.orrery(100)), "\n")[1]
+	p, b, k, o := strings.Index(orbit, "●"), strings.Index(orbit, "⁘"), strings.Index(orbit, "┊"), strings.Index(orbit, "⋯")
+	if !(0 < p && p < b && b < k && k < o) {
+		t.Fatalf("expected planet < belt < kuiper < oort on the line, got %d %d %d %d:\n%s", p, b, k, o, orbit)
 	}
 }

@@ -1,6 +1,7 @@
 package mock
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -31,5 +32,19 @@ func TestDeterministic(t *testing.T) {
 	b := New(7, t0).Snapshot(t0.Add(time.Minute))
 	if a.Sync.StreamCursor != b.Sync.StreamCursor || a.Inventory["carbon"] != b.Inventory["carbon"] {
 		t.Fatal("same seed produced different universes")
+	}
+}
+
+func TestSystemIsStablePerStar(t *testing.T) {
+	f := New(1, time.Now())
+	a, _ := f.System(context.Background(), "SOL")
+	b, _ := f.System(context.Background(), "SOL")
+	if len(a.Bodies) < 5 || len(a.Bodies) != len(b.Bodies) || a.Bodies[0].Type != b.Bodies[0].Type {
+		t.Fatal("the same star should give the same system")
+	}
+	for i := 1; i < len(a.Bodies); i++ {
+		if a.Bodies[i].AU < a.Bodies[i-1].AU {
+			t.Fatal("bodies should be ordered outwards")
+		}
 	}
 }

@@ -107,6 +107,7 @@ type Model struct {
 	acct           *accountForm
 	msg            *messageView
 	cmdp           *cmdPopup
+	sysv           *systemView
 	fleetDev       bool
 	devSel         int
 	readIDs        []string
@@ -202,6 +203,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		m.snap = m.feed.Snapshot(m.now)
 		return m, tick()
+	case systemLoadedMsg:
+		m.systemLoaded(msg)
 	case cmdPreviewMsg, cmdSentMsg:
 		m.commandResult(msg)
 	case flushReadsMsg:
@@ -221,6 +224,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.cmdp != nil {
 			return m, m.updateCommand(msg)
+		}
+		if m.sysv != nil && m.tab == tabStarmap {
+			if k := msg.String(); !strings.ContainsAny(k, "12345") || len(k) != 1 {
+				return m, m.updateSystem(k)
+			}
 		}
 		if m.msg != nil {
 			switch k := msg.String(); k {
@@ -245,6 +253,12 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 		if k == "y" {
 			m.flash(m.keys.Delete(), "API token removed from the keyring")
 			m.loadToken()
+		}
+		return nil
+	}
+	if m.tab == tabStarmap && k == "enter" {
+		if stars := visitedStars(m.snap); len(stars) > 0 {
+			return m.openSystem(stars[clamp(m.starSel, len(stars))].Designation)
 		}
 		return nil
 	}
