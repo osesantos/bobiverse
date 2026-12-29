@@ -410,3 +410,16 @@ func TestAFailedInventoryReadKeepsTheLastStock(t *testing.T) {
 		t.Fatalf("a failed inventory read should keep the last stock, got %v", s.LocalInventory)
 	}
 }
+
+func TestDevicesSortHostFirstThenByType(t *testing.T) {
+	ds := []game.Device{{Code: "C", Type: "transport_drone"}, {Code: "B", Type: "mining_drone"}, {Code: "V", Type: "heaven_vessel", Host: true},
+		{Code: "A", Type: "mining_drone"}, {Code: "D", Type: "compute_core"}}
+	sortDevices(ds)
+	var got []string
+	for _, d := range ds {
+		got = append(got, d.Code)
+	}
+	if want := []string{"V", "D", "A", "B", "C"}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+}

@@ -2,6 +2,7 @@
 package live
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -134,6 +135,16 @@ func (f *Feed) Refresh(ctx context.Context) {
 		s.LocalInventory = f.snap.LocalInventory
 	}
 	f.snap = s
+}
+
+// sortDevices puts the host vessel first, then groups devices by type, by code within a type.
+func sortDevices(ds []game.Device) {
+	slices.SortStableFunc(ds, func(a, b game.Device) int {
+		if a.Host != b.Host {
+			return map[bool]int{true: -1, false: 1}[a.Host]
+		}
+		return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Code, b.Code))
+	})
 }
 
 // fetch reads key from the cache, calling the API only when the entry is missing or stale.
@@ -350,6 +361,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 				rep.Devices = append(rep.Devices, d)
 			}
 		}
+		sortDevices(rep.Devices)
 		stars[mr.Star] = true
 		s.Replicants = append(s.Replicants, rep)
 	}
