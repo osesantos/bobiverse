@@ -2236,3 +2236,36 @@ func TestSelectedStarIsBracketedOnBothSides(t *testing.T) {
 	}
 	t.Fatal("the selection never blinked on")
 }
+
+func TestRouteCellsRunFromOriginToDestination(t *testing.T) {
+	cells, at := routeCells(0, 0, 10, 0, 0.5)
+	if len(cells) != 9 || cells[0] != [2]int{1, 0} || cells[8] != [2]int{9, 0} {
+		t.Fatalf("the route should cover the cells between the stars: %v", cells)
+	}
+	if at != [2]int{5, 0} {
+		t.Fatalf("halfway should sit in the middle, got %v", at)
+	}
+	if _, at := routeCells(0, 0, 10, 0, 1); at != [2]int{9, 0} {
+		t.Fatalf("arriving should sit next to the destination, got %v", at)
+	}
+}
+
+func TestTravellingBetweenSystemsDrawsTheRoute(t *testing.T) {
+	m, _ := commandModel(t)
+	galaxy(m)
+	r := &m.snap.Replicants[0]
+	r.Activity, r.Destination = game.Traveling, "FAR-5-L4"
+	r.Task = &game.Task{Label: "travel → FAR-5-L4", StartedAt: m.now.Add(-time.Minute), EndsAt: m.now.Add(time.Minute)}
+	if got := m.destStar(*r); got != "FAR" {
+		t.Fatalf("FAR-5-L4 is in FAR, got %q", got)
+	}
+	send(m, "3")
+	before := ansi.Strip(screen(m))
+	if strings.Count(before, "∙") < 3 {
+		t.Fatalf("a route should be drawn between the stars:\n%s", before)
+	}
+	m.now = m.now.Add(50 * time.Second)
+	if ansi.Strip(screen(m)) == before {
+		t.Fatal("the replicant should move along the route as time passes")
+	}
+}

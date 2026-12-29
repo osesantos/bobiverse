@@ -403,7 +403,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 		}
 		switch {
 		case r.Travel != nil:
-			rep.Activity = game.Traveling
+			rep.Activity, rep.Destination = game.Traveling, r.Travel.Destination
 			rep.Task = task("travel → "+r.Travel.Destination, first(r.Travel.DepartedAt, r.Travel.StartedAt), r.Travel.ArrivesAt)
 		case r.Printing != nil:
 			rep.Activity = game.Printing

@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -404,10 +405,31 @@ func (m *Model) starfield(w, h int, target string) string {
 	for y := range grid {
 		grid[y] = slices.Repeat([]string{" "}, w)
 	}
-	occupied := map[string]bool{}
-	for _, r := range m.snap.Replicants {
-		occupied[r.Star] = true
+	cell := func(s game.Star) (int, int) { return int(s.X * float64(w-1)), int(s.Y * float64(h-1)) }
+	byName := map[string]game.Star{}
+	for _, s := range m.snap.Stars {
+		byName[s.Designation] = s
 	}
+	occupied := map[string]bool{}
+	var ships [][2]int
+	for _, r := range m.snap.Replicants {
+		from, okFrom := byName[r.Star]
+		to, okTo := byName[m.destStar(r)]
+		if r.Task == nil || !okFrom || !okTo || from.Designation == to.Designation {
+			occupied[r.Star] = true
+			continue
+		}
+		x1, y1 := cell(from)
+		x2, y2 := cell(to)
+		path, at := routeCells(x1, y1, x2, y2, r.Task.Progress(m.now))
+		for i, c := range path {
+			if i%2 == 0 {
+				grid[c[1]][c[0]] = sMuted.Render("∙")
+			}
+		}
+		ships = append(ships, at)
+	}
+
 	for i, s := range m.snap.Stars {
 		x, y := int(s.X*float64(w-1)), int(s.Y*float64(h-1))
 		glyph := sMuted.Render("·")
@@ -441,6 +463,9 @@ func (m *Model) starfield(w, h int, target string) string {
 		if end := x + 2 + len([]rune(s.Designation)); s.Designation == target && end < w && m.blink() {
 			grid[y][end] = sPrimary.Render("]")
 		}
+	}
+	for _, c := range ships {
+		grid[c[1]][c[0]] = sInfo.Render("▲")
 	}
 	rows := make([]string, h)
 	for y, r := range grid {
@@ -639,4 +664,33 @@ func (m *Model) directiveCell(d game.Device) string {
 		return cell(sMuted, d.Directive)
 	}
 	return cell(sMuted, "—")
+}
+
+// destStar names the star a travelling replicant is heading to: the destination itself when it is a star,
+// else the known star its location code starts with, such as FAR for FAR-5-L4.
+func (m *Model) destStar(r game.Replicant) string {
+	best := ""
+	for _, s := range m.snap.Stars {
+		if d := s.Designation; (r.Destination == d || strings.HasPrefix(r.Destination, d+"-")) && len(d) > len(best) {
+			best = d
+		}
+	}
+	return best
+}
+
+// routeCells lists the grid cells strictly between two stars and the one a ship at progress p (0..1) sits on.
+func routeCells(x1, y1, x2, y2 int, p float64) ([][2]int, [2]int) {
+	n := max(abs(x2-x1), abs(y2-y1))
+	if n < 2 {
+		return nil, [2]int{x1, y1}
+	}
+	at := func(i int) [2]int {
+		f := float64(i) / float64(n)
+		return [2]int{x1 + int(math.Round(float64(x2-x1)*f)), y1 + int(math.Round(float64(y2-y1)*f))}
+	}
+	cells := make([][2]int, 0, n-1)
+	for i := 1; i < n; i++ {
+		cells = append(cells, at(i))
+	}
+	return cells, at(min(max(int(math.Round(p*float64(n))), 1), n-1))
 }

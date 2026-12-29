@@ -75,6 +75,8 @@ type Replicant struct {
 	Energy   float64 // Unknown when the source has no value
 	Task     *Task
 	Devices  []Device
+	// Destination is where a travelling replicant is heading: a star or any location in one.
+	Destination string
 }
 
 // Need is one requirement of a mission: how much of a resource is delivered and how much it takes.
