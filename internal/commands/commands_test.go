@@ -33,7 +33,7 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 30 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 31 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -243,5 +243,22 @@ func TestDirectivesMatchTheController(t *testing.T) {
 	}
 	if len(ForDevice("transport_controller", []string{"launch"})) != 1 {
 		t.Fatal("no set_directive in available_commands means no directives")
+	}
+}
+
+func TestMaintenanceDroneOnlyPatrols(t *testing.T) {
+	var got []string
+	for _, c := range ForDevice("maintenance_drone", []string{"set_directive", "adopt", "repair"}) {
+		got = append(got, c.Title())
+	}
+	if !slices.Contains(got, "directive patrol") || slices.ContainsFunc(got, func(s string) bool { return s != "directive patrol" && strings.HasPrefix(s, "directive ") }) {
+		t.Fatalf("a maintenance drone should only offer patrol, got %v", got)
+	}
+	r, err := directive("patrol").Build("M0123456", nil)
+	if err != nil || fmt.Sprint(r.Body) != "map[command:set_directive directive:patrol]" {
+		t.Fatalf("patrol = %v %v", r.Body, err)
+	}
+	if slices.ContainsFunc(ForDevice("mystery_box", []string{"set_directive"}), func(c Command) bool { return c.Directive != "" }) {
+		t.Fatal("an unknown type should get no directives rather than every one")
 	}
 }

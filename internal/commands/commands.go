@@ -152,6 +152,7 @@ var Catalogue = []Command{
 		Arg{Name: "planets", Key: cfg("planets"), Choices: []string{"all", "none"}},
 		Arg{Name: "moons", Key: cfg("moons"), Choices: []string{"all", "none"}}, recallArg),
 	setDirective("survey", "belt_search", "Keep hunting the belt for new sites"),
+	setDirective("maintenance", "patrol", "Repair your most damaged device in the system, then the next"),
 
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
@@ -169,15 +170,11 @@ func For(scope Scope, available []string) []Command {
 	return out
 }
 
-// controllers are the controller kinds that have directives.
-var controllers = []string{"transport", "mining", "survey"}
-
-// ForDevice is For on one device, keeping only the directives its controller type runs. A type that names no
-// known controller gets every directive, and the server stays the judge.
+// ForDevice is For on one device, keeping only the directives its type runs (a mining_controller gets the
+// mining ones, a maintenance_drone patrol). Unknown types get none, rather than every directive.
 func ForDevice(deviceType string, available []string) []Command {
-	known := slices.ContainsFunc(controllers, func(k string) bool { return strings.Contains(deviceType, k) })
 	return slices.DeleteFunc(For(Device, available), func(c Command) bool {
-		return c.Directive != "" && known && !strings.Contains(deviceType, c.Controller)
+		return c.Directive != "" && !strings.Contains(deviceType, c.Controller)
 	})
 }
 

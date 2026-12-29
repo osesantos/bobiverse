@@ -137,6 +137,15 @@ func (f *Feed) Refresh(ctx context.Context) {
 	f.snap = s
 }
 
+// statusActivity reads activities the API reports only in the status text, such as "repairing (36D4711F)",
+// with the device being worked on.
+func statusActivity(status string) (game.Activity, string) {
+	if rest, ok := strings.CutPrefix(status, "repairing"); ok {
+		return game.Repairing, strings.Trim(rest, " ()")
+	}
+	return game.Idle, ""
+}
+
 // sortDevices puts the host vessel first, then groups devices by type, by code within a type.
 func sortDevices(ds []game.Device) {
 	slices.SortStableFunc(ds, func(a, b game.Device) int {
@@ -331,6 +340,11 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 		case d.Scan != nil:
 			dev.Activity = game.Scanning
 			dev.Task = task("scan "+d.Scan.Target, d.Scan.StartedAt, d.Scan.CompletesAt)
+		default:
+			var target string
+			if dev.Activity, target = statusActivity(d.Status); target != "" {
+				dev.Resource = "→ " + target
+			}
 		}
 		byReplicant[d.Replicant] = append(byReplicant[d.Replicant], dev)
 	}

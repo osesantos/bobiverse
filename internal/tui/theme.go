@@ -164,6 +164,8 @@ func activityGlyph(a string) string {
 		return sPrimary.Render("⚙")
 	case "scanning":
 		return sAqua.Render("◎")
+	case "repairing":
+		return sWarn.Render("⚒")
 	}
 	return sMuted.Render("·")
 }

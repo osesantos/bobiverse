@@ -423,3 +423,13 @@ func TestDevicesSortHostFirstThenByType(t *testing.T) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
+
+func TestRepairingStatusBecomesAnActivity(t *testing.T) {
+	act, target := statusActivity("repairing (36D4711F)")
+	if act != game.Repairing || target != "36D4711F" {
+		t.Fatalf("got %q %q", act, target)
+	}
+	if act, _ := statusActivity("idle"); act != game.Idle {
+		t.Fatalf("idle stays idle, got %q", act)
+	}
+}

@@ -17,6 +17,7 @@ const (
 	Mining    Activity = "mining"
 	Printing  Activity = "printing"
 	Scanning  Activity = "scanning"
+	Repairing Activity = "repairing"
 )
 
 // Task is a timed job with a known ETA, as travel and print responses report.
