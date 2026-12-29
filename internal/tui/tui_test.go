@@ -101,10 +101,10 @@ func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error)
 
 // drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
 func drain(m *Model, cmd tea.Cmd) {
-	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && (m.sysv.loading || m.sysv.fetching != "")) || (m.devp != nil && m.devp.loading)) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && (m.sysv.loading || m.sysv.fetching != "")) || (m.devp != nil && m.devp.loading) || (m.evp != nil && m.evp.loading)) {
 		msg := cmd()
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg, locationEventsMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -862,6 +862,10 @@ func (f *invalidatingFeed) DeviceLogs(ctx context.Context, code string) ([]game.
 
 func (f *invalidatingFeed) Location(ctx context.Context, code string) (game.Location, error) {
 	return f.Feed.(LocationSource).Location(ctx, code)
+}
+
+func (f *invalidatingFeed) LocationEvents(ctx context.Context, code string) ([]game.Mission, error) {
+	return f.Feed.(LocationEventSource).LocationEvents(ctx, code)
 }
 
 func (f *invalidatingFeed) System(ctx context.Context, star string) (game.System, error) {
@@ -1666,5 +1670,52 @@ func TestBeltShowsScarcityAndPlanetShowsMoons(t *testing.T) {
 	rest(m, locationRest)
 	if out := strings.ReplaceAll(screen(m), "\u00a0", " "); !strings.Contains(out, "moons") || !strings.Contains(out, "-1 rocky") {
 		t.Fatal("a planet with moons should list them")
+	}
+}
+
+func TestEventsPopupListsMissionsAtABody(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "3", "enter")
+	for i, b := range m.sysv.sys.Bodies {
+		if strings.HasSuffix(b.Designation, "-2") {
+			m.sysv.body = i
+		}
+	}
+	send(m, "enter")
+	if m.evp == nil || len(m.evp.list) != 1 {
+		t.Fatal("enter on a body should list its location events")
+	}
+	out := screen(m)
+	for _, want := range []string{"EVENTS", "★ Electronics Shortage", "tier 1", "active", "resource trade"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("events list missing %q", want)
+		}
+	}
+	send(m, "enter")
+	if m.msg == nil || !strings.Contains(screen(m), "★ MISSION  Electronics Shortage") {
+		t.Fatal("enter on a row should open the mission card")
+	}
+	send(m, "esc")
+	if m.msg != nil || m.evp == nil || !strings.Contains(screen(m), "EVENTS") {
+		t.Fatal("esc should return to the list")
+	}
+	send(m, "esc")
+	if m.evp != nil || m.sysv == nil {
+		t.Fatal("esc again should return to the system view")
+	}
+}
+
+func TestEventsPopupEmptyAndUnsupported(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "3", "enter", "enter")
+	if !strings.Contains(screen(m), "No events found here yet") {
+		t.Fatal("an empty body should say how to find events")
+	}
+	n := newModel(t, &memKeys{})
+	send(n, "3", "enter")
+	n.feed = struct{ Feed }{n.feed}
+	send(n, "enter")
+	if !strings.Contains(screen(n), "not available from this data source") {
+		t.Fatal("a feed without events should say so")
 	}
 }

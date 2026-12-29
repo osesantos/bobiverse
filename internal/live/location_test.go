@@ -1,12 +1,17 @@
 package live
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/osesantos/bobiverse/internal/game"
+	"github.com/osesantos/bobiverse/internal/localstate"
+	"github.com/osesantos/bobiverse/internal/replicant"
 )
 
 // docsMoon and docsBelt are the examples from https://replicant.space/docs/api/locations/.
@@ -83,5 +88,32 @@ func TestArrivalDropsThePlaceDetails(t *testing.T) {
 	}
 	if _, ok, _ := f.cache.Get("systems/CORJORYX", &v); !ok {
 		t.Fatal("an arrival should not drop the whole system")
+	}
+}
+
+func TestLocationEventsListAndInvalidation(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/v1/locations/CORJORYX-5/events" {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"events": [{"designation": "CORJORYX-5-EVT-001", "title": "Electronics Shortage", "tier": 1, "status": "active",
+			"location": "CORJORYX-5", "criteria": [{"resources": {"conductive": 250}}], "rewards": {"xp": 500}}]}`))
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	f := New(&replicant.Client{BaseURL: srv.URL, HTTP: srv.Client()}, "tok", localstate.NewCache(t.TempDir(), clock), clock)
+	ms, err := f.LocationEvents(context.Background(), "CORJORYX-5")
+	if err != nil || len(ms) != 1 || ms[0].Title != "Electronics Shortage" || ms[0].Status != "active" || ms[0].RewardXP != 500 {
+		t.Fatalf("missions = %+v, %v", ms, err)
+	}
+	_, _ = f.LocationEvents(context.Background(), "CORJORYX-5")
+	f.watchEvents(nil)
+	f.watchEvents([]game.Event{{ID: "9", Name: "event.discovered", Star: "CORJORYX", Location: "CORJORYX-5"}})
+	_, _ = f.LocationEvents(context.Background(), "CORJORYX-5")
+	if calls != 2 {
+		t.Fatalf("cached once, then refetched after a new event.discovered: calls = %d", calls)
 	}
 }

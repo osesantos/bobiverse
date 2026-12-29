@@ -81,19 +81,6 @@ func (m *Model) locationLoaded(msg locationLoadedMsg) {
 	v.locs[msg.code] = msg.loc
 }
 
-// openMission shows the selected body's mission in the TRANSMISSION popup.
-func (m *Model) openMission() {
-	v := m.sysv
-	if len(v.sys.Bodies) == 0 {
-		return
-	}
-	code := v.sys.Bodies[v.body].Designation
-	if l, ok := v.locs[code]; ok && l.Mission != nil {
-		m.msg = &messageView{ev: game.Event{ID: l.Mission.Designation, Name: "location event", Category: "event",
-			Location: code, Fields: [][2]string{{"location", code}}, Mission: l.Mission, CreatedAt: m.now}}
-	}
-}
-
 type systemLoadedMsg struct {
 	star string
 	sys  game.System
@@ -152,7 +139,7 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 	case "right", "l", "j", "down":
 		v.body, v.bodyAt = clamp(v.body+1, len(v.sys.Bodies)), m.frame
 	case "enter":
-		m.openMission()
+		return m.openEvents()
 	case "r":
 		keys := []string{"systems/" + v.star}
 		if len(v.sys.Bodies) > 0 {
@@ -534,7 +521,7 @@ func (m *Model) locationLines(b game.Body) []string {
 	lines = append(lines, listRows("moons", moons, func(s string) string { return sText.Render(s) }, w)...)
 	lines = append(lines, listRows("sites", l.Sites, func(s string) string { return sText.Render(s) }, w)...)
 	if mi := l.Mission; mi != nil {
-		lines = append(lines, "", sPrimary.Render("★ "+mi.Title)+sMuted.Render(fmt.Sprintf("  tier %d · enter for the mission", mi.Tier)))
+		lines = append(lines, "", sPrimary.Render("★ "+mi.Title)+sMuted.Render(fmt.Sprintf("  tier %d · enter for events here", mi.Tier)))
 	}
 	if len(l.Devices) > 0 {
 		lines = append(lines, "")

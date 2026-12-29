@@ -149,3 +149,19 @@ func trim(v float64, digits int) string {
 	}
 	return strings.Replace(s, "-", "−", 1)
 }
+
+type locationEventsResp struct {
+	Events []map[string]any `json:"events"`
+}
+
+// LocationEvents reads the location events discovered at one body, as missions, through the cache.
+func (f *Feed) LocationEvents(ctx context.Context, code string) ([]game.Mission, error) {
+	r, err := fetch[locationEventsResp](ctx, f, "location-events/"+code, "/v1/locations/"+url.PathEscape(code)+"/events", nil, ttlSystem)
+	out := make([]game.Mission, 0, len(r.Events))
+	for _, ev := range r.Events {
+		if m := mission(map[string]any{"report": map[string]any{"location_event": ev}}); m != nil {
+			out = append(out, *m)
+		}
+	}
+	return out, err
+}

@@ -42,8 +42,8 @@ var invalidations = map[string]func(e game.Event) []string{
 	"blueprint.unlocked":       func(game.Event) []string { return []string{"blueprints"} },
 	"scan.completed":           systemAndPlace,
 	"search.completed":         systemAndPlace,
-	"event.discovered":         systemAndPlace,
-	"event.completed":          systemAndPlace,
+	"event.discovered":         missionsAt,
+	"event.completed":          missionsAt,
 	"salvage.discovered":       systemAndPlace,
 	"travel.arrived":           place,
 	"device.deployed":          place,
@@ -70,6 +70,15 @@ func systemAndPlace(e game.Event) []string {
 		return place(e)
 	}
 	return append(place(e), "systems/"+e.Star)
+}
+
+// missionsAt also drops the list of location events at that place.
+func missionsAt(e game.Event) []string {
+	keys := systemAndPlace(e)
+	if e.Location != "" {
+		keys = append(keys, "location-events/"+e.Location)
+	}
+	return keys
 }
 
 // watchEvents drops cached data for events that are new since the last refresh.

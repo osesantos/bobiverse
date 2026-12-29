@@ -110,6 +110,7 @@ type Model struct {
 	cmdp           *cmdPopup
 	sysv           *systemView
 	devp           *devicePopup
+	evp            *eventsPopup
 	bpSel          int
 	fleetDev       bool
 	devSel         int
@@ -217,6 +218,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tick()
 	case deviceLogsMsg:
 		m.logsLoaded(msg)
+	case locationEventsMsg:
+		m.eventsLoaded(msg)
 	case locationLoadedMsg:
 		m.locationLoaded(msg)
 	case systemLoadedMsg:
@@ -241,11 +244,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cmdp != nil {
 			return m, m.updateCommand(msg)
 		}
-		if m.sysv != nil && m.tab == tabStarmap {
-			if k := msg.String(); !strings.ContainsAny(k, "123456") || len(k) != 1 {
-				return m, m.updateSystem(k)
-			}
-		}
 		if m.msg != nil {
 			switch k := msg.String(); k {
 			case "esc", "enter", "q":
@@ -257,6 +255,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.devp != nil {
 			return m, m.updateDevice(msg.String())
+		}
+		if m.evp != nil {
+			return m, m.updateEvents(msg.String())
+		}
+		// views underneath popups get keys last, so a popup always owns its keys
+		if m.sysv != nil && m.tab == tabStarmap {
+			if k := msg.String(); !strings.ContainsAny(k, "123456") || len(k) != 1 {
+				return m, m.updateSystem(k)
+			}
 		}
 		if m.editing {
 			return m, m.updateInput(msg)

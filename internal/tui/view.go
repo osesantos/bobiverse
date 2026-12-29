@@ -117,10 +117,10 @@ func (m *Model) footer() string {
 		hints = [][2]string{{"y", "confirm delete"}, {"any", "cancel"}}
 	case m.msg != nil:
 		hints = [][2]string{{"j/k", "scroll"}, {"pgup/pgdn", "page"}, {"esc", "close"}}
-	case m.cmdp != nil, m.devp != nil:
+	case m.cmdp != nil, m.devp != nil, m.evp != nil:
 		hints = [][2]string{{"esc", "close"}}
 	case m.tab == tabStarmap && m.sysv != nil:
-		hints = [][2]string{{"←/→", "body"}, {"enter", "mission"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-6", "station"}}
+		hints = [][2]string{{"←/→", "body"}, {"enter", "events here"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-6", "station"}}
 	case m.tab == tabStarmap:
 		hints = append(hints, [2]string{"enter", "open system"})
 	case m.tab == tabBlueprints:
@@ -134,7 +134,7 @@ func (m *Model) footer() string {
 	case m.tab == tabUplink:
 		hints = append(hints, [2]string{"s", "local/bobd"}, [2]string{"r", "register/rotate"}, [2]string{"enter", "paste token"}, [2]string{"d", "delete token"})
 	}
-	if m.msg == nil && m.acct == nil && m.cmdp == nil && m.devp == nil && !m.editing {
+	if m.msg == nil && m.acct == nil && m.cmdp == nil && m.devp == nil && m.evp == nil && !m.editing {
 		hints = append(hints, [2]string{"q", "quit"})
 	}
 	parts := make([]string, len(hints))
@@ -336,6 +336,9 @@ func (m *Model) starmapView(h int) string {
 	}
 	if m.msg != nil {
 		return m.messageOverlay(h)
+	}
+	if m.evp != nil {
+		return m.eventsOverlay(h)
 	}
 	if m.sysv != nil {
 		return m.systemScreen(h)
