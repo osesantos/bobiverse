@@ -269,21 +269,21 @@ func (m *Model) deviceOverlay(h int) string {
 
 const modelCols, modelRows = 34, 11
 
-// detailsWithModel puts the facts on the left and the spinning wireframe on the right, when there is room.
+// detailsWithModel puts the facts on the left and the spinning shaded model on the right, when there is room.
 func (m *Model) detailsWithModel(d game.Device, textW int) []string {
 	if textW < 80 {
 		return m.deviceDetails(d, textW)
 	}
 	leftW := textW - modelCols - 2
 	facts := m.deviceDetails(d, leftW)
-	model := strings.Split(renderMesh(deviceMesh(d), float64(m.frame)*0.12, modelCols, modelRows), "\n")
+	model := strings.Split(renderSolid(deviceSolid(d), float64(m.frame)*0.12, modelCols, modelRows), "\n")
 	rows := max(len(facts), len(model))
 	left := fit(strings.Join(facts, "\n"), leftW, rows)
 	out := make([]string, rows)
 	for i := range out {
 		right := ""
 		if i < len(model) {
-			right = sPrimary.Render(model[i])
+			right = model[i]
 		}
 		out[i] = left[i] + "  " + right
 	}
