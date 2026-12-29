@@ -1903,3 +1903,25 @@ func TestLocationListsEachSiteWithItsResources(t *testing.T) {
 		}
 	}
 }
+
+func TestRepairPicksTheMostDamagedDeviceFirst(t *testing.T) {
+	m, _ := commandModel(t)
+	bob := &m.snap.Replicants[0]
+	bob.Devices = append(slices.Clone(bob.Devices), game.Device{Code: "B448D4AC", Type: "maintenance_drone", Location: "SOL-BELT-1",
+		Activity: game.Idle, Commands: []string{"repair"}, Capacity: 1})
+	send(m, "2", "enter", "j", "j", "j", "j", "a", "r", "e", "p", "a", "i", "r", "enter")
+	if out := screen(m); !strings.Contains(out, "◂ A473F411 mining_drone · 28% ▸") {
+		t.Fatalf("repair should start on the most damaged device:\n%s", out)
+	}
+	send(m, "right")
+	if got := m.cmdp.args()["target"]; got != "A1B2C3D4" {
+		t.Fatalf("→ should move to the next most damaged, got %q", got)
+	}
+	if slices.Contains(m.cmdp.units, "B448D4AC") {
+		t.Fatal("a maintenance drone is not offered to repair itself")
+	}
+	send(m, "enter")
+	if !strings.Contains(screen(m), `"target": "A1B2C3D4"`) {
+		t.Fatalf("the review should send the chosen device:\n%s", screen(m))
+	}
+}

@@ -37,6 +37,7 @@ const (
 	Resource                    // one of Resources
 	ResourceList                // amounts such as "250 conductive, 100 silicates"
 	Site                        // a site designation; the TUI offers the known sites at the device's location
+	DeviceCode                  // another device; the TUI offers your devices in the same system
 )
 
 type Arg struct {
@@ -83,6 +84,8 @@ var Catalogue = []Command{
 		Args: []Arg{{Name: "resources", Kind: ResourceList, Required: true, Hint: "250 conductive, 100 silicates"}}},
 	{Name: "deposit_resources", Summary: "Unload cargo here (leave blank to empty the hold)", Scope: Device, Tier: Safe,
 		Args: []Arg{{Name: "resources", Kind: ResourceList, Hint: "blank empties the hold"}}},
+	{Name: "repair", Summary: "Repair one of your devices (only while no directive runs)", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "target", Kind: DeviceCode, Required: true, Hint: "device code, such as A473F411"}}},
 
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},

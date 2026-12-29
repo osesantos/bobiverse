@@ -36,6 +36,8 @@ type cmdPopup struct {
 	location      string   // where the device stands, for site choices
 	sites         []string // salvage and resource sites known at location; empty keeps Site args as free text
 	loadingSites  bool
+	units         []string          // your other devices in the system, most damaged first, for DeviceCode args
+	unitLabels    map[string]string // device type and condition, by code
 	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
 	offset        int               // first visible line when the popup scrolls
 	entries       []cmdEntry
@@ -145,6 +147,7 @@ func (m *Model) openCommands() {
 			return
 		}
 		p.scope, p.target, p.label, p.location = commands.Device, d.Code, d.Type+" "+d.Code, d.Location
+		p.units, p.unitLabels = repairTargets(m.snap, r.Star, d.Code)
 		cmds = commands.For(commands.Device, d.Commands)
 	}
 	p.entries = p.sameTarget(cmds)
@@ -187,8 +190,36 @@ func (p *cmdPopup) options(i int) []string {
 		return commands.Resources
 	case k == commands.Site && len(p.sites) > 0:
 		return append([]string{""}, p.sites...)
+	case k == commands.DeviceCode && len(p.units) > 0:
+		return p.units
 	}
 	return nil
+}
+
+// repairTargets lists the devices in star other than self, most damaged first (unknown condition last),
+// with a "type · condition" label for each.
+func repairTargets(snap game.Snapshot, star, self string) ([]string, map[string]string) {
+	var ds []game.Device
+	for _, r := range snap.Replicants {
+		if r.Star == star {
+			ds = append(ds, slices.DeleteFunc(slices.Clone(r.Devices), func(d game.Device) bool { return d.Code == self })...)
+		}
+	}
+	rank := func(d game.Device) float64 {
+		if d.Capacity < 0 {
+			return 2 // unknown condition sorts after every known one
+		}
+		return d.Capacity
+	}
+	slices.SortStableFunc(ds, func(a, b game.Device) int { return cmp.Compare(rank(a), rank(b)) })
+	codes, labels := make([]string, len(ds)), map[string]string{}
+	for i, d := range ds {
+		codes[i], labels[d.Code] = d.Code, d.Type
+		if d.Capacity >= 0 {
+			labels[d.Code] += fmt.Sprintf(" · %.0f%%", d.Capacity*100)
+		}
+	}
+	return codes, labels
 }
 
 type cmdSitesMsg struct {
@@ -481,7 +512,8 @@ func (m *Model) commandOverlay(h int) string {
 				value = sInfo.Render("◐ reading sites…")
 			}
 			if opts := p.options(i); opts != nil {
-				value = sMuted.Render("◂ ") + sText.Render(cmp.Or(opts[p.choice[i]], "any site")) + sMuted.Render(" ▸")
+				v := opts[p.choice[i]]
+				value = sMuted.Render("◂ ") + sText.Render(cmp.Or(v, "any site")) + sMuted.Render(strings.TrimRight(" "+p.unitLabels[v], " ")+" ▸")
 			}
 			lines = append(lines, label+value)
 		}

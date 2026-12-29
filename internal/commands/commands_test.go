@@ -32,7 +32,7 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 11 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 12 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -164,5 +164,19 @@ func TestResolveEvent(t *testing.T) {
 		if !slices.Contains(keys, k) {
 			t.Errorf("resolve should invalidate %s", k)
 		}
+	}
+}
+
+func TestRepairNamesTheDevice(t *testing.T) {
+	c := get("repair")
+	if c.Tier != Safe {
+		t.Fatalf("repair tier = %v", c.Tier)
+	}
+	if _, err := c.Build("B448D4AC", map[string]string{}); err == nil {
+		t.Fatal("repair needs a target device")
+	}
+	r, err := c.Build("B448D4AC", map[string]string{"target": "A473F411"})
+	if err != nil || r.Path != "/v1/devices/B448D4AC" || r.Body["command"] != "repair" || r.Body["target"] != "A473F411" {
+		t.Fatalf("repair = %v, %v", r, err)
 	}
 }
