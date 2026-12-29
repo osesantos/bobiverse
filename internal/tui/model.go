@@ -210,11 +210,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sysv.locs, m.sysv.locErr = map[string]game.Location{}, map[string]string{}
 			return m, tea.Batch(tick(), m.readSystem())
 		}
-		if m.tab == tabStarmap {
-			if cmd := m.maybeReadLocation(); cmd != nil {
-				return m, tea.Batch(tick(), cmd)
-			}
-		}
 		return m, tick()
 	case deviceLogsMsg:
 		m.logsLoaded(msg)
@@ -223,7 +218,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case locationLoadedMsg:
 		m.locationLoaded(msg)
 	case systemLoadedMsg:
-		m.systemLoaded(msg)
+		return m, m.systemLoaded(msg)
 	case cmdPreviewMsg, cmdSentMsg:
 		m.commandResult(msg)
 	case flushReadsMsg:

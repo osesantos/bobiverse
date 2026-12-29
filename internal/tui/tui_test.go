@@ -101,8 +101,14 @@ func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error)
 
 // drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
 func drain(m *Model, cmd tea.Cmd) {
-	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && (m.sysv.loading || m.sysv.fetching != "")) || (m.devp != nil && m.devp.loading) || (m.evp != nil && m.evp.loading)) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && (m.sysv.loading || len(m.sysv.fetching) > 0)) || (m.devp != nil && m.devp.loading) || (m.evp != nil && m.evp.loading)) {
 		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				drain(m, sub)
+			}
+			return
+		}
 		switch msg.(type) {
 		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg, locationEventsMsg:
 			_, cmd = m.Update(msg)
@@ -1605,46 +1611,27 @@ func (c *countingLocations) Location(ctx context.Context, code string) (game.Loc
 	return c.invalidatingFeed.Location(ctx, code)
 }
 
-// rest advances the clock tick by tick and runs any location read the tick asks for.
-func rest(m *Model, ticks int) {
-	for range ticks {
-		m.frame++
-		if cmd := m.maybeReadLocation(); cmd != nil {
-			m.Update(cmd())
-		}
-	}
-}
-
-func TestBodyDetailsAreReadOnlyWhereTheCursorRests(t *testing.T) {
+func TestOpeningASystemReadsEveryBodyOnce(t *testing.T) {
 	m, inv := commandModel(t)
 	c := &countingLocations{invalidatingFeed: inv}
 	m.feed = c
 	send(m, "3", "enter")
-	for range 3 {
-		send(m, "right")
-		rest(m, locationRest-1) // the app ticks while you move; moving faster than the rest time reads nothing
+	if len(c.reads) != len(m.sysv.sys.Bodies) {
+		t.Fatalf("opening should read every body once, got %d reads for %d bodies", len(c.reads), len(m.sysv.sys.Bodies))
 	}
-	if len(c.reads) != 0 {
-		t.Fatalf("passing bodies must not read them, got %v", c.reads)
+	send(m, "right", "right", "right", "left")
+	if len(c.reads) != len(m.sysv.sys.Bodies) {
+		t.Fatal("switching bodies must not read again")
 	}
-	rest(m, locationRest)
-	body := m.sysv.sys.Bodies[3]
-	if len(c.reads) != 1 || c.reads[0] != body.Designation {
-		t.Fatalf("resting should read only the body under the cursor, got %v", c.reads)
-	}
-	rest(m, 10)
-	if len(c.reads) != 1 {
-		t.Fatal("a body already read must not be read again")
-	}
-	out := screen(m)
-	if body.Kind == game.Planet && (!strings.Contains(out, "gravity") || !strings.Contains(out, "0.94 g")) {
-		t.Fatal("planet facts should show once read")
+	body := m.sysv.sys.Bodies[2]
+	if body.Kind == game.Planet && !strings.Contains(screen(m), "gravity") {
+		t.Fatal("details should already be there when switching")
 	}
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
-	m.Update(cmd())
 	if !slices.Contains(inv.keys, "locations/"+body.Designation) {
 		t.Fatalf("r should drop the cached body details, keys = %v", inv.keys)
 	}
+	m.Update(cmd())
 }
 
 func TestBeltShowsScarcityAndPlanetShowsMoons(t *testing.T) {
@@ -1655,8 +1642,6 @@ func TestBeltShowsScarcityAndPlanetShowsMoons(t *testing.T) {
 			m.sysv.body = i
 		}
 	}
-	m.sysv.bodyAt = m.frame
-	rest(m, locationRest)
 	if out := screen(m); !strings.Contains(out, "scarcity · scarce → rich") || !strings.Contains(out, "rich") {
 		t.Fatal("a belt should show its scarcity scale")
 	}
@@ -1666,8 +1651,6 @@ func TestBeltShowsScarcityAndPlanetShowsMoons(t *testing.T) {
 			break
 		}
 	}
-	m.sysv.bodyAt = m.frame
-	rest(m, locationRest)
 	if out := strings.ReplaceAll(screen(m), "\u00a0", " "); !strings.Contains(out, "moons") || !strings.Contains(out, "-1 rocky") {
 		t.Fatal("a planet with moons should list them")
 	}

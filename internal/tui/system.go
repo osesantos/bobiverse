@@ -30,8 +30,7 @@ type systemView struct {
 
 	locs     map[string]game.Location // body details already read, by designation
 	locErr   map[string]string
-	fetching string // designation being read, "" when idle
-	bodyAt   int    // frame when the cursor arrived on the body
+	fetching map[string]bool // designations being read
 }
 
 // LocationSource is implemented by feeds that can describe one body.
@@ -39,33 +38,35 @@ type LocationSource interface {
 	Location(ctx context.Context, code string) (game.Location, error)
 }
 
-// locationRest is how long the cursor must stay on a body before its details are read, so passing costs nothing.
-const locationRest = 2 // ticks, 0.5 s
-
 type locationLoadedMsg struct {
 	code string
 	loc  game.Location
 	err  error
 }
 
-// maybeReadLocation reads the selected body's details once the cursor has rested on it.
-func (m *Model) maybeReadLocation() tea.Cmd {
+// readLocations queues every body's details as soon as the system is known, closest first, so switching
+// bodies never waits. Each read is cached for 10 minutes and spaced by the shared Budget.
+func (m *Model) readLocations() tea.Cmd {
 	v := m.sysv
-	if v == nil || v.loading || v.fetching != "" || len(v.sys.Bodies) == 0 || m.frame-v.bodyAt < locationRest {
-		return nil
-	}
-	code := v.sys.Bodies[v.body].Designation
 	src, ok := m.feed.(LocationSource)
-	if _, done := v.locs[code]; done || !ok || v.locErr[code] != "" {
+	if v == nil || !ok {
 		return nil
 	}
-	v.fetching = code
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
-		defer cancel()
-		loc, err := src.Location(ctx, code)
-		return locationLoadedMsg{code: code, loc: loc, err: err}
+	var cmds []tea.Cmd
+	for _, b := range v.sys.Bodies {
+		code := b.Designation
+		if _, done := v.locs[code]; done || v.fetching[code] || v.locErr[code] != "" {
+			continue
+		}
+		v.fetching[code] = true
+		cmds = append(cmds, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+			defer cancel()
+			loc, err := src.Location(ctx, code)
+			return locationLoadedMsg{code: code, loc: loc, err: err}
+		})
 	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) locationLoaded(msg locationLoadedMsg) {
@@ -73,7 +74,7 @@ func (m *Model) locationLoaded(msg locationLoadedMsg) {
 	if v == nil {
 		return
 	}
-	v.fetching = ""
+	delete(v.fetching, msg.code)
 	if msg.err != nil {
 		v.locErr[msg.code] = msg.err.Error()
 		return
@@ -92,7 +93,7 @@ type systemLoadedMsg struct {
 const systemReloadEvery = 60 // ticks, 15 s
 
 func (m *Model) openSystem(star string) tea.Cmd {
-	m.tab, m.sysv = tabStarmap, &systemView{star: star, loading: true, locs: map[string]game.Location{}, locErr: map[string]string{}, bodyAt: m.frame}
+	m.tab, m.sysv = tabStarmap, &systemView{star: star, loading: true, locs: map[string]game.Location{}, locErr: map[string]string{}, fetching: map[string]bool{}}
 	return m.readSystem()
 }
 
@@ -112,21 +113,22 @@ func (m *Model) readSystem() tea.Cmd {
 	}
 }
 
-func (m *Model) systemLoaded(msg systemLoadedMsg) {
+func (m *Model) systemLoaded(msg systemLoadedMsg) tea.Cmd {
 	v := m.sysv
 	if v == nil || v.star != msg.star {
-		return
+		return nil
 	}
 	v.loading = false
 	switch {
 	case msg.err != nil && len(v.sys.Bodies) > 0:
-		return // a failed re-read keeps the last good map on screen
+		return nil // a failed re-read keeps the last good map on screen
 	case msg.err != nil:
 		v.err = msg.err.Error()
 	default:
 		v.sys, v.err = msg.sys, ""
 	}
 	v.body = clamp(v.body, len(v.sys.Bodies))
+	return m.readLocations()
 }
 
 func (m *Model) updateSystem(k string) tea.Cmd {
@@ -135,9 +137,9 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 	case "esc":
 		m.sysv = nil
 	case "left", "h", "k", "up":
-		v.body, v.bodyAt = clamp(v.body-1, len(v.sys.Bodies)), m.frame
+		v.body = clamp(v.body-1, len(v.sys.Bodies))
 	case "right", "l", "j", "down":
-		v.body, v.bodyAt = clamp(v.body+1, len(v.sys.Bodies)), m.frame
+		v.body = clamp(v.body+1, len(v.sys.Bodies))
 	case "enter":
 		return m.openEvents()
 	case "r":
@@ -148,7 +150,7 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 		if inv, ok := m.feed.(Invalidator); ok {
 			inv.Invalidate(keys...)
 		}
-		v.locs, v.locErr, v.bodyAt = map[string]game.Location{}, map[string]string{}, m.frame
+		v.locs, v.locErr = map[string]game.Location{}, map[string]string{}
 		return m.readSystem()
 	case "a":
 		return m.systemCommands()
@@ -486,7 +488,7 @@ func (m *Model) locationLines(b game.Body) []string {
 	switch {
 	case v.locErr[code] != "":
 		return []string{"", sMuted.Render("details unavailable: " + v.locErr[code])}
-	case !ok && v.fetching == code:
+	case !ok && v.fetching[code]:
 		return []string{"", sInfo.Render("◐ reading details…")}
 	case !ok:
 		return nil
