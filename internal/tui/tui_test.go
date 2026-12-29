@@ -1330,58 +1330,45 @@ func TestTransmissionHasNoRedundantKeyValueLine(t *testing.T) {
 	}
 }
 
-func TestSolidModelRendersAndSpins(t *testing.T) {
+func TestWireframeRendersAndSpins(t *testing.T) {
 	d := game.Device{Type: "mining_drone", Features: []string{"cruise", "mine", "stow"}}
-	a := renderSolid(deviceSolid(d), 0, 34, 11)
+	a := renderMesh(deviceMesh(d), 0, 34, 11)
 	rows := strings.Split(a, "\n")
 	if len(rows) != 11 || ansi.StringWidth(rows[0]) != 34 {
 		t.Fatalf("canvas should be 34×11, got %d rows of %d", len(rows), ansi.StringWidth(rows[0]))
 	}
-	if !strings.ContainsAny(a, shadeRamp[1:]) || strings.ContainsAny(a, "▀▄⣿") {
-		t.Fatal("the model should be drawn with the shading characters")
+	if strings.Trim(a, "\u2800\n") == "" {
+		t.Fatal("the model should draw something")
 	}
-	if renderSolid(deviceSolid(d), 0, 34, 11) != a || renderSolid(deviceSolid(d), 1, 34, 11) == a {
+	if renderMesh(deviceMesh(d), 0, 34, 11) != a || renderMesh(deviceMesh(d), 1, 34, 11) == a {
 		t.Fatal("same angle should draw the same frame, another angle a different one")
 	}
 }
 
 func TestFeaturesShapeTheModel(t *testing.T) {
-	plain := deviceSolid(game.Device{Type: "beacon"})
-	drill := deviceSolid(game.Device{Type: "beacon", Features: []string{"mine"}})
-	vessel := deviceSolid(game.Device{Type: "heaven_vessel", Host: true})
-	if len(drill) <= len(plain) {
+	plain := deviceMesh(game.Device{Type: "beacon"})
+	drill := deviceMesh(game.Device{Type: "beacon", Features: []string{"mine"}})
+	vessel := deviceMesh(game.Device{Type: "heaven_vessel", Host: true})
+	if len(drill.e) <= len(plain.e) {
 		t.Fatal("mine should add a drill")
 	}
-	if vessel[0].b.x <= plain[0].b.x {
+	if vessel.v[7].x <= plain.v[7].x {
 		t.Fatal("vessels should be built bigger than small devices")
 	}
 }
 
-func TestSolidModelFitsEveryFrame(t *testing.T) {
+func TestWireframeFitsEveryFrame(t *testing.T) {
 	d := game.Device{Type: "heaven_vessel", Host: true, Features: []string{"surge", "cruise", "system_scan", "mine", "cradle", "print", "census", "stow"}}
-	var pts []vec
-	for _, f := range deviceSolid(d) {
-		pts = append(pts, f.a, f.b, f.c)
-	}
-	w, h := 34, 22 // the renderer fits 34 cells by 11 rows as 34×22, then halves heights
-	s := fitScale(pts, w, h)
+	m := deviceMesh(d)
+	b := newBraille(34, 11)
+	s := fitScale(m, b.w, b.h)
 	for i := range 64 {
-		for _, p := range pts {
+		for _, p := range m.v {
 			x, y := project(p, float64(i)*0.1)
-			if px, py := float64(w)/2+x*s, float64(h)/2-y*s; px < 0 || py < 0 || px > float64(w) || py > float64(h) {
-				t.Fatalf("frame %d: a point fell off the canvas at %.1f,%.1f", i, px, py)
+			if px, py := b.w/2+int(x*s), b.h/2-int(y*s); px < 0 || py < 0 || px >= b.w || py >= b.h {
+				t.Fatalf("frame %d: a point fell off the canvas at %d,%d", i, px, py)
 			}
 		}
-	}
-}
-
-func TestNearFacesHideFarOnes(t *testing.T) {
-	near := solidSphere(vec{0, 0, -1}, 0.8)       // many brightness levels
-	far := solidBox(vec{0, 0, 2}, vec{4, 4, 0.1}) // one flat face, one level
-	sphereLast := ansi.Strip(renderSolid(append(append(solid{}, far...), near...), 0, 30, 12))
-	sphereFirst := ansi.Strip(renderSolid(append(append(solid{}, near...), far...), 0, 30, 12))
-	if sphereFirst != sphereLast {
-		t.Fatalf("drawing order must not matter, the depth buffer decides what is in front:\n%s\n---\n%s", sphereFirst, sphereLast)
 	}
 }
 
@@ -1389,8 +1376,8 @@ func TestDetailsShowTheModelAndStayInBounds(t *testing.T) {
 	m := newModel(t, &memKeys{})
 	send(m, "2", "enter", "j", "enter")
 	out := screen(m)
-	if !strings.ContainsAny(out, "#%@*") {
-		t.Fatal("details should include the shaded model")
+	if !strings.ContainsAny(out, "⣿⠿⡇⢸") {
+		t.Fatal("details should include the wireframe")
 	}
 	for _, l := range strings.Split(out, "\n") {
 		if ansi.StringWidth(l) > 140 {
