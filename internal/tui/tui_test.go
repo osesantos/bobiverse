@@ -2079,3 +2079,30 @@ func TestDeviceColumnsStayAlignedWithLongTypes(t *testing.T) {
 		t.Fatal("no device rows found")
 	}
 }
+
+func TestHaulerCollectShowsTheStockWhereItIs(t *testing.T) {
+	m, _ := commandModel(t)
+	r := &m.snap.Replicants[0]
+	r.Devices = append(r.Devices, game.Device{Code: "BD4C4ADB", Type: "transport_hauler", Location: "SOL-1", CargoUsed: 57, CargoCap: 80,
+		Commands: []string{"collect_resources", "deposit_resources", "travel"}})
+	m.snap.LocalInventory = map[string]map[string]int{"SOL-1": {"structural": 108, "volatiles": 36, "silicates": 9}}
+	send(m, "2", "enter")
+	m.devSel = len(r.Devices) - 1
+	send(m, "a", "c", "o", "l", "enter")
+	if m.cmdp.stock == nil || !strings.Contains(screen(m), "of 108 here") {
+		t.Fatalf("collect should list the stock at the hauler's location:\n%s", screen(m))
+	}
+}
+
+func TestCollectSaysWhenNoStockIsKnown(t *testing.T) {
+	m, _ := commandModel(t)
+	r := &m.snap.Replicants[0]
+	r.Devices = append(r.Devices, game.Device{Code: "BD4C4ADB", Type: "transport_hauler", Location: "SOL-1", Commands: []string{"collect_resources"}})
+	m.snap.LocalInventory = nil
+	send(m, "2", "enter")
+	m.devSel = len(r.Devices) - 1
+	send(m, "a", "enter")
+	if !strings.Contains(screen(m), "no stock known at SOL-1") {
+		t.Fatal("collect should say why it shows a text field")
+	}
+}

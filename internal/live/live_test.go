@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -389,5 +390,23 @@ func TestRetargetedEventFromLiveScreenshot(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("location should appear once, got %d in %v", n, f)
+	}
+}
+
+func TestAFailedInventoryReadKeepsTheLastStock(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	api := newFakeAPI(t)
+	f := newFeed(t, api, &now)
+	f.Refresh(context.Background())
+	before := f.Snapshot(now).LocalInventory
+	if len(before) == 0 {
+		t.Fatal("fixture should have stock")
+	}
+	_ = f.cache.Delete("inventory") // a collect or deposit drops it on purpose
+	api.status.Store(500)
+	f.Refresh(context.Background())
+	s := f.Snapshot(now)
+	if len(s.Replicants) == 0 || !reflect.DeepEqual(s.LocalInventory, before) || s.Inventory["carbon"] != 30 {
+		t.Fatalf("a failed inventory read should keep the last stock, got %v", s.LocalInventory)
 	}
 }

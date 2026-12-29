@@ -131,6 +131,7 @@ func (f *Feed) Refresh(ctx context.Context) {
 	}
 	if len(s.Replicants) == 0 && err != nil {
 		s.Replicants, s.Inventory, s.Stars, s.Events, s.Objectives = f.snap.Replicants, f.snap.Inventory, f.snap.Stars, f.snap.Events, f.snap.Objectives
+		s.LocalInventory = f.snap.LocalInventory
 	}
 	f.snap = s
 }
@@ -355,7 +356,14 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 
 	inv, err := fetch[inventoryResp](ctx, f, "inventory", "/v1/inventory", nil, ttlInventory)
 	keep(err)
-	s.Inventory, s.LocalInventory = map[string]int{}, map[string]map[string]int{}
+	if err != nil && len(inv.Locations) == 0 {
+		// collect and deposit drop the cached stock, so a failed re-read must not blank every location
+		f.mu.Lock()
+		s.Inventory, s.LocalInventory = f.snap.Inventory, f.snap.LocalInventory
+		f.mu.Unlock()
+	} else {
+		s.Inventory, s.LocalInventory = map[string]int{}, map[string]map[string]int{}
+	}
 	for _, l := range inv.Locations {
 		if s.LocalInventory[l.Location] == nil {
 			s.LocalInventory[l.Location] = map[string]int{}

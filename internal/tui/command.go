@@ -696,6 +696,9 @@ func (m *Model) commandOverlay(h int) string {
 				hints = "↑/↓ resource · ←/→ 10 less/more · type an amount · enter continue · esc close"
 				continue
 			}
+			if p.cmd.Name == "collect_resources" && p.stock == nil {
+				lines = append(lines, strings.Repeat(" ", 17)+sWarn.Render("no stock known at "+cmp.Or(p.location, "this location")+" · type the amounts"))
+			}
 			value := p.inputs[i].View()
 			if (a.Kind == commands.Site || a.Kind == commands.Place) && p.loadingSites {
 				value = sInfo.Render("◐ reading locations…")
