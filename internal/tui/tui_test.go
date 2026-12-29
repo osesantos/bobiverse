@@ -211,7 +211,7 @@ func TestEveryTabRendersInsideViewport(t *testing.T) {
 func TestStoreTokenNeverShowsIt(t *testing.T) {
 	keys := &memKeys{}
 	m := newModel(t, keys)
-	press(m, "5", "enter")
+	press(m, "6", "enter")
 	if !m.editing {
 		t.Fatal("enter on UPLINK did not open the token input")
 	}
@@ -232,7 +232,7 @@ func TestStoreTokenNeverShowsIt(t *testing.T) {
 func TestDeleteTokenNeedsConfirmation(t *testing.T) {
 	keys := &memKeys{token: "abcdefgh"}
 	m := newModel(t, keys)
-	press(m, "5", "d", "n")
+	press(m, "6", "d", "n")
 	if keys.token == "" {
 		t.Fatal("deleted without confirmation")
 	}
@@ -245,7 +245,7 @@ func TestDeleteTokenNeedsConfirmation(t *testing.T) {
 func TestEscCancelsInputWithoutSaving(t *testing.T) {
 	keys := &memKeys{}
 	m := newModel(t, keys)
-	press(m, "5", "enter", "x", "y", "esc")
+	press(m, "6", "enter", "x", "y", "esc")
 	if keys.token != "" || m.editing {
 		t.Fatal("esc should cancel without saving")
 	}
@@ -330,7 +330,7 @@ func stub(m *Model) *stubAccounts { return m.api.(*stubAccounts) }
 func TestRegisterThenVerifyStoresToken(t *testing.T) {
 	keys := &memKeys{}
 	m := newModel(t, keys)
-	send(m, "5", "r")
+	send(m, "6", "r")
 	if m.acct == nil || m.acct.mode != modeCreate {
 		t.Fatal("r without a token should open the popup in create mode")
 	}
@@ -360,7 +360,7 @@ func TestRegisterThenVerifyStoresToken(t *testing.T) {
 
 func TestToggleSwitchesToRotateForm(t *testing.T) {
 	m := newModel(t, &memKeys{})
-	send(m, "5", "r", "tab")
+	send(m, "6", "r", "tab")
 	typeText(m, "bob@example.com")
 	send(m, "tab", "tab", "tab", "tab")
 	m.acct.focus = 0
@@ -383,7 +383,7 @@ func TestToggleSwitchesToRotateForm(t *testing.T) {
 
 func TestRotateIsDefaultWithToken(t *testing.T) {
 	m := newModel(t, &memKeys{token: "existing"})
-	send(m, "5", "r")
+	send(m, "6", "r")
 	if m.acct.mode != modeRotate {
 		t.Fatal("with a stored token the popup should open on rotate")
 	}
@@ -391,7 +391,7 @@ func TestRotateIsDefaultWithToken(t *testing.T) {
 
 func TestInvalidEmailNeverCallsAPI(t *testing.T) {
 	m := newModel(t, &memKeys{})
-	send(m, "5", "r", "tab")
+	send(m, "6", "r", "tab")
 	typeText(m, "not-an-email")
 	send(m, "tab", "tab", "enter")
 	if len(stub(m).calls) != 0 || !strings.Contains(screen(m), "valid email") {
@@ -402,7 +402,7 @@ func TestInvalidEmailNeverCallsAPI(t *testing.T) {
 func TestAPIErrorKeepsPopupOpen(t *testing.T) {
 	m := newModel(t, &memKeys{})
 	stub(m).err = errors.New("duplicate email")
-	send(m, "5", "r", "tab")
+	send(m, "6", "r", "tab")
 	typeText(m, "bob@example.com")
 	send(m, "tab")
 	typeText(m, "Bob")
@@ -414,14 +414,14 @@ func TestAPIErrorKeepsPopupOpen(t *testing.T) {
 
 func TestEscClosesPopup(t *testing.T) {
 	m := newModel(t, &memKeys{})
-	send(m, "5", "r", "esc")
+	send(m, "6", "r", "esc")
 	if m.acct != nil {
 		t.Fatal("esc should close the popup")
 	}
 }
 
 func registerBob(m *Model) {
-	send(m, "5", "r", "tab")
+	send(m, "6", "r", "tab")
 	typeText(m, "bob@example.com")
 	send(m, "tab")
 	typeText(m, "Bob")
@@ -439,7 +439,7 @@ func TestRequestSavesProfileAndResumesAfterRestart(t *testing.T) {
 	}
 
 	restarted := newModelIn(dir, &memKeys{})
-	send(restarted, "5")
+	send(restarted, "6")
 	if !strings.Contains(screen(restarted), "waiting for verification") {
 		t.Fatal("UPLINK should show the pending email")
 	}
@@ -480,7 +480,7 @@ func TestVerifySavesReplicantButNeverTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	send(m, "5")
+	send(m, "6")
 	if !strings.Contains(screen(m), "bob-1 C2AF4A82") {
 		t.Fatal("UPLINK should show the verified replicant")
 	}
@@ -490,7 +490,7 @@ func TestPopupPrefillsFromProfile(t *testing.T) {
 	dir := t.TempDir()
 	_ = localstate.Profiles{Dir: dir}.Save(localstate.Profile{Email: "bob@example.com", Name: "Bob"})
 	m := newModelIn(dir, &memKeys{})
-	send(m, "5", "r")
+	send(m, "6", "r")
 	if m.acct.value("Email") != "bob@example.com" || m.acct.value("Name") != "Bob" {
 		t.Fatal("popup should prefill email and name from the profile")
 	}
@@ -514,7 +514,7 @@ func TestPasteIntoVerifyField(t *testing.T) {
 
 func TestPasteIntoRequestFields(t *testing.T) {
 	m := newModel(t, &memKeys{})
-	send(m, "5", "r", "tab")
+	send(m, "6", "r", "tab")
 	paste(m, "bob@example.com")
 	if m.acct.value("Email") != "bob@example.com" {
 		t.Fatalf("email = %q", m.acct.value("Email"))
@@ -523,7 +523,7 @@ func TestPasteIntoRequestFields(t *testing.T) {
 
 func TestPasteIgnoredOnToggle(t *testing.T) {
 	m := newModel(t, &memKeys{})
-	send(m, "5", "r")
+	send(m, "6", "r")
 	paste(m, "junk")
 	if m.acct.value("Email") != "" {
 		t.Fatal("paste on the toggle row should go nowhere")
@@ -533,7 +533,7 @@ func TestPasteIgnoredOnToggle(t *testing.T) {
 func TestPasteTokenDirectly(t *testing.T) {
 	keys := &memKeys{}
 	m := newModel(t, keys)
-	press(m, "5", "enter")
+	press(m, "6", "enter")
 	paste(m, "fake-token-pasted-5678")
 	press(m, "enter")
 	if keys.token != "fake-token-pasted-5678" {
@@ -620,7 +620,7 @@ func TestSourceSwitchPersistsAndRebuildsFeed(t *testing.T) {
 	if lastSource.cfg.Source != localstate.SourceLocal || lastSource.token != "tok" {
 		t.Fatalf("startup source = %+v", lastSource)
 	}
-	send(m, "5", "s")
+	send(m, "6", "s")
 	if lastSource.cfg.Source != localstate.SourceBobd || !strings.Contains(screen(m), "via bobd at http://localhost:8080") {
 		t.Fatal("s should switch to bobd")
 	}
@@ -638,7 +638,7 @@ func TestSourceSwitchPersistsAndRebuildsFeed(t *testing.T) {
 
 func TestNewTokenRebuildsFeed(t *testing.T) {
 	m := newModel(t, &memKeys{})
-	press(m, "5")
+	press(m, "6")
 	if lastSource.token != "" || !strings.Contains(screen(m), "MOCK data") {
 		t.Fatal("without a token UPLINK should say the data is mock")
 	}
@@ -830,7 +830,7 @@ func TestNoSyncWithoutTokenOrInBobdMode(t *testing.T) {
 		t.Fatal("no token, nothing to sync")
 	}
 	b := newModel(t, &memKeys{token: "tok"})
-	send(b, "5", "s", "4")
+	send(b, "6", "s", "4")
 	b.snap.Events = inbox(11)
 	send(b, "enter", "esc")
 	if len(b.pendingRead) != 0 {
@@ -917,7 +917,7 @@ func TestCommandsNeedTokenAndLocal(t *testing.T) {
 		t.Fatal("no token, no commands")
 	}
 	b := newModel(t, &memKeys{token: "tok"})
-	send(b, "5", "s", "2", "a")
+	send(b, "6", "s", "2", "a")
 	if b.cmdp != nil || !strings.Contains(screen(b), "BOBD mode") {
 		t.Fatal("bobd mode, no direct commands")
 	}
@@ -1213,7 +1213,7 @@ func TestCommsColumnsAlignWithoutDevice(t *testing.T) {
 
 func TestBlueprintsShowAffordabilityAtLocation(t *testing.T) {
 	m := newModel(t, &memKeys{})
-	send(m, "6")
+	send(m, "5")
 	out := screen(m)
 	if !strings.Contains(out, "BLUEPRINTS · 8 known") || !strings.Contains(out, "Cost at SOL-BELT-1") {
 		t.Fatal("blueprints tab should list the starter set and cost them at Bob-1's location")
@@ -1248,7 +1248,7 @@ func TestShortfall(t *testing.T) {
 
 func TestPrintFromBlueprintIsPrefilled(t *testing.T) {
 	m, _ := commandModel(t)
-	send(m, "6", "j", "a")
+	send(m, "5", "j", "a")
 	if m.cmdp == nil || m.cmdp.stage != stageForm || m.cmdp.args()["device_type"] != m.snap.Blueprints[1].DeviceType {
 		t.Fatal("a should open print with the blueprint filled in")
 	}
@@ -1256,5 +1256,11 @@ func TestPrintFromBlueprintIsPrefilled(t *testing.T) {
 	p := stub(m).posts
 	if len(p) != 1 || p[0].path != "/v1/replicants/57F0F6C8/print" || p[0].body["device_type"] != "compute_core" {
 		t.Fatalf("posts = %+v", p)
+	}
+}
+
+func TestUplinkIsTheLastStation(t *testing.T) {
+	if tabUplink != tabCount-1 || tabNames[tabCount-1] != "UPLINK" {
+		t.Fatal("UPLINK must stay the last station")
 	}
 }

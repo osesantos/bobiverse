@@ -44,8 +44,8 @@ The terminal must be at least 100×28.
 | `2` | FLEET | All replicants with gauges and task progress, plus the selected replicant's devices |
 | `3` | STARMAP | Local sector map: visited, explored and uncharted stars, with replicant markers |
 | `4` | COMMS | Full event log, filtered by category with `f`, and details for the selected event |
-| `5` | UPLINK | API token setup, plus sync and cache telemetry |
-| `6` | BLUEPRINTS | Unlocked blueprints, costed at your replicant's location |
+| `5` | BLUEPRINTS | Unlocked blueprints, costed at your replicant's location |
+| `6` | UPLINK | API token setup, plus sync and cache telemetry |
 
 Navigate with `tab`/`h`/`l`, select with `j`/`k`, and quit with `q`.
 
@@ -124,7 +124,7 @@ On STARMAP, `enter` opens the selected star's SYSTEM view. `esc` goes back.
 
 ## Blueprints
 
-Station `6` lists every blueprint you have unlocked.
+Station `5` lists every blueprint you have unlocked.
 
 - 🧾 The right panel shows print time, features, capacities, description and the resource cost.
 - 📍 Costs are checked against the inventory **at the selected replicant's location**, because a printer only uses resources where it is. Each resource shows have/need and any shortfall; the list marks ✓ printable here or ✘. `[` and `]` switch replicant.

@@ -65,12 +65,12 @@ const (
 	tabFleet
 	tabStarmap
 	tabComms
-	tabUplink
 	tabBlueprints
+	tabUplink // settings stay last, whatever stations are added
 	tabCount
 )
 
-var tabNames = [tabCount]string{"BRIDGE", "FLEET", "STARMAP", "COMMS", "UPLINK", "BLUEPRINTS"}
+var tabNames = [tabCount]string{"BRIDGE", "FLEET", "STARMAP", "COMMS", "BLUEPRINTS", "UPLINK"}
 
 var commsFilters = []string{"all", "system", "travel", "mining", "print", "scan", "multiplayer", "experience"}
 
