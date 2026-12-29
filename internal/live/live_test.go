@@ -312,6 +312,10 @@ func TestEventSentences(t *testing.T) {
 		{"travel.departed", map[string]any{"travel_type": "surge_hop", "destination": "CORJORYX-BELT-1"}, "surge hop to CORJORYX-BELT-1"},
 		{"travel.arrived", map[string]any{"destination": "CORJORYX-BELT-1", "origin": "CORJORYX-KUIPER"}, "arrived at CORJORYX-BELT-1 from CORJORYX-KUIPER"},
 		{"blueprint.unlocked", map[string]any{"device_type": "ami_controller", "source": "achievement", "description": "Life inside a belt…", "components": ""}, "ami_controller blueprint unlocked (achievement)"},
+		{"mining.resource_depleted", map[string]any{"location": "CORJORYX-BELT-1", "quantity_mined": 66.0, "resource": "carbon", "resource_type": "carbon", "site": "CORJORYX-BELT-1-SITE-0"},
+			"carbon ran out at CORJORYX-BELT-1-SITE-0 after 66 mined"},
+		{"site.depleted", map[string]any{"site": "CORJORYX-BELT-1-SITE-0"}, "CORJORYX-BELT-1-SITE-0 is depleted"},
+		{"salvage.depleted", map[string]any{"location": "SOL-4"}, "salvage at SOL-4 is depleted"},
 		{"travel.departed", map[string]any{"destination": "X"}, "destination=X"},
 		{"weird.event", map[string]any{"a": "", "b": "2"}, "b=2"},
 	} {

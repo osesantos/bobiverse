@@ -256,7 +256,7 @@ func (m *Model) commsLines(events []game.Event, n, cursor int) string {
 	var rows []string
 	for i := start; i < len(events) && len(rows) < n; i++ {
 		e := events[i]
-		st := categoryStyle(e.Category)
+		st := eventStyle(e)
 		mark := " "
 		if m.read[e.ID] {
 			mark = sGood.Render("✓")
@@ -564,4 +564,12 @@ func (m *Model) budgetLine() string {
 		gauge(1-float64(s.RateUsed)/float64(s.RateLimit), 6), s.RateUsed, s.RateLimit,
 		gauge(1-float64(s.ActionsUsed)/float64(s.ActionLimit), 6), s.ActionsUsed, s.ActionLimit,
 		sMuted.Render("this minute"))
+}
+
+// eventStyle colours an event by category, but warns when something ran out, since a drone has then stopped producing.
+func eventStyle(e game.Event) lipgloss.Style {
+	if strings.HasSuffix(e.Name, "depleted") {
+		return sWarn
+	}
+	return categoryStyle(e.Category)
 }

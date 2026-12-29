@@ -1368,3 +1368,12 @@ func TestDetailsShowTheModelAndStayInBounds(t *testing.T) {
 		t.Fatal("the model should turn with the frame counter")
 	}
 }
+
+func TestDepletionStandsOut(t *testing.T) {
+	if eventStyle(game.Event{Name: "mining.resource_depleted", Category: "mining"}).Render("x") != sWarn.Render("x") {
+		t.Fatal("depletion should use the warning colour")
+	}
+	if eventStyle(game.Event{Name: "mining.started", Category: "mining"}).Render("x") != sGood.Render("x") {
+		t.Fatal("other mining events keep the mining colour")
+	}
+}

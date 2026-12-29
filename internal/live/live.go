@@ -477,20 +477,23 @@ func textField(p map[string]any, keys []string) string {
 
 // sentences phrase common events for the COMMS list; the first template whose fields are all present wins.
 var sentences = map[string][]string{
-	"experience.gained":  {"+{amount} XP from {source}", "+{amount} XP"},
-	"mining.started":     {"mining {resource_type} at {site}", "mining {resource_type}"},
-	"mining.stopped":     {"stopped mining {resource_type}"},
-	"mining.retargeted":  {"switched from {old_resource} to {new_resource}", "now mining {new_resource}"},
-	"mining.relocated":   {"moved to {site}"},
-	"device.deployed":    {"deployed from {deployed_from}", "deployed"},
-	"device.stowed":      {"stowed in {stowed_in}", "stowed"},
-	"travel.departed":    {"{travel_type} to {destination}"},
-	"travel.arrived":     {"arrived at {destination} from {origin}", "arrived at {destination}"},
-	"travel.cancelled":   {"travel to {destination} cancelled"},
-	"blueprint.unlocked": {"{device_type} blueprint unlocked ({source})", "{device_type} blueprint unlocked"},
-	"print.started":      {"printing {device_type}"},
-	"print.completed":    {"{device_type} printed"},
-	"scan.completed":     {"scan of {target} complete", "scan complete"},
+	"experience.gained":        {"+{amount} XP from {source}", "+{amount} XP"},
+	"mining.started":           {"mining {resource_type} at {site}", "mining {resource_type}"},
+	"mining.stopped":           {"stopped mining {resource_type}"},
+	"mining.retargeted":        {"switched from {old_resource} to {new_resource}", "now mining {new_resource}"},
+	"mining.relocated":         {"moved to {site}"},
+	"mining.resource_depleted": {"{resource_type} ran out at {site} after {quantity_mined} mined", "{resource_type} ran out at {site}"},
+	"site.depleted":            {"{site} is depleted"},
+	"salvage.depleted":         {"salvage at {location} is depleted"},
+	"device.deployed":          {"deployed from {deployed_from}", "deployed"},
+	"device.stowed":            {"stowed in {stowed_in}", "stowed"},
+	"travel.departed":          {"{travel_type} to {destination}"},
+	"travel.arrived":           {"arrived at {destination} from {origin}", "arrived at {destination}"},
+	"travel.cancelled":         {"travel to {destination} cancelled"},
+	"blueprint.unlocked":       {"{device_type} blueprint unlocked ({source})", "{device_type} blueprint unlocked"},
+	"print.started":            {"printing {device_type}"},
+	"print.completed":          {"{device_type} printed"},
+	"scan.completed":           {"scan of {target} complete", "scan complete"},
 }
 
 // sentence phrases an event from its templates; false when none fits the payload.
