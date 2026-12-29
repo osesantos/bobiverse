@@ -1337,8 +1337,8 @@ func TestSolidModelRendersAndSpins(t *testing.T) {
 	if len(rows) != 11 || ansi.StringWidth(rows[0]) != 34 {
 		t.Fatalf("canvas should be 34×11, got %d rows of %d", len(rows), ansi.StringWidth(rows[0]))
 	}
-	if !strings.ContainsAny(a, "▀▄") {
-		t.Fatal("the model should draw something")
+	if !strings.ContainsAny(a, shadeRamp[1:]) || strings.ContainsAny(a, "▀▄⣿") {
+		t.Fatal("the model should be drawn with the shading characters")
 	}
 	if renderSolid(deviceSolid(d), 0, 34, 11) != a || renderSolid(deviceSolid(d), 1, 34, 11) == a {
 		t.Fatal("same angle should draw the same frame, another angle a different one")
@@ -1355,9 +1355,6 @@ func TestFeaturesShapeTheModel(t *testing.T) {
 	if vessel[0].b.x <= plain[0].b.x {
 		t.Fatal("vessels should be built bigger than small devices")
 	}
-	if drill[len(drill)-1].col == plain[0].col {
-		t.Fatal("parts should have their own colour")
-	}
 }
 
 func TestSolidModelFitsEveryFrame(t *testing.T) {
@@ -1366,7 +1363,7 @@ func TestSolidModelFitsEveryFrame(t *testing.T) {
 	for _, f := range deviceSolid(d) {
 		pts = append(pts, f.a, f.b, f.c)
 	}
-	w, h := 34, 22
+	w, h := 34, 22 // the renderer fits 34 cells by 11 rows as 34×22, then halves heights
 	s := fitScale(pts, w, h)
 	for i := range 64 {
 		for _, p := range pts {
@@ -1379,12 +1376,12 @@ func TestSolidModelFitsEveryFrame(t *testing.T) {
 }
 
 func TestNearFacesHideFarOnes(t *testing.T) {
-	near := solidBox(vec{0, 0, -1}, vec{1, 1, 0.1}, pal.Orange)
-	far := solidBox(vec{0, 0, 1}, vec{2, 2, 0.1}, pal.Blue)
-	both := append(append(solid{}, far...), near...)
-	reversed := append(append(solid{}, near...), far...)
-	if renderSolid(both, 0, 20, 10) != renderSolid(reversed, 0, 20, 10) {
-		t.Fatal("drawing order must not matter: the depth buffer decides what is in front")
+	near := solidSphere(vec{0, 0, -1}, 0.8)       // many brightness levels
+	far := solidBox(vec{0, 0, 2}, vec{4, 4, 0.1}) // one flat face, one level
+	sphereLast := ansi.Strip(renderSolid(append(append(solid{}, far...), near...), 0, 30, 12))
+	sphereFirst := ansi.Strip(renderSolid(append(append(solid{}, near...), far...), 0, 30, 12))
+	if sphereFirst != sphereLast {
+		t.Fatalf("drawing order must not matter, the depth buffer decides what is in front:\n%s\n---\n%s", sphereFirst, sphereLast)
 	}
 }
 
@@ -1392,7 +1389,7 @@ func TestDetailsShowTheModelAndStayInBounds(t *testing.T) {
 	m := newModel(t, &memKeys{})
 	send(m, "2", "enter", "j", "enter")
 	out := screen(m)
-	if !strings.ContainsAny(out, "▀▄") {
+	if !strings.ContainsAny(out, "#%@*") {
 		t.Fatal("details should include the shaded model")
 	}
 	for _, l := range strings.Split(out, "\n") {

@@ -100,7 +100,7 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 - 🧭 The host vessel is listed first among the devices (`⬢ host`).
 - 🔍 `enter` on a device opens it with two tabs, switched with `tab`:
   - **DETAILS**: status, wear (operational capacity), task progress, mining totals, cargo and hold, features, available commands, tags. These come from the device list bobctl already fetches, so they cost no extra request and stay live.
-    A spinning, lit 3D model sits beside the facts: solid faces drawn with half-block characters in true colour, a colour per part from the theme. It is built from the device's `features` (drill for `mine`, engines for `cruise`, a surge ring, sensor dish, fabricator arm, matrix sphere…), so every type gets a fitting model, including ones unlocked later.
+    A spinning, lit 3D model sits beside the facts, shaded with characters (` .:-=+*#%@`) in the theme colour, like the classic `donut.c`. It is built from the device's `features` (drill for `mine`, engines for `cruise`, a surge ring, sensor dish, fabricator arm, matrix sphere…), so every type gets a fitting model, including ones unlocked later.
   - **LOGS**: the latest 20 entries from `GET /v1/devices/{code}/logs`, fetched only when the tab opens and cached for 15 s. `enter` reads an entry in full, `r` refreshes.
 - 🔎 Type to filter the menu. Resources are picked from the API's list; other values are typed.
 - 🛡️ Every command shows its exact request before sending. Costly commands preview first where the API supports `dry_run`. Irreversible commands (none yet) need the target code typed.
