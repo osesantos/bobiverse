@@ -143,9 +143,9 @@ const siteShapes = `{"location": "CORJORYX-1", "resource_sites": [
 func TestSiteResourcesFromEveryDocumentedShape(t *testing.T) {
 	l := loc(t, "CORJORYX-1", siteShapes)
 	want := []game.Site{
-		{Code: "CORJORYX-1-SAL-1", Kind: "wrecked relay", Resources: [][2]string{{"structural", "80"}, {"volatiles", "120"}}},
-		{Code: "NUNKA-BELT-1-SITE-17", Resources: [][2]string{{"structural", "57"}, {"carbon", "0"}}},
-		{Code: "DELTA-OBJ-3-SITE-0", Resources: [][2]string{{"carbon", "100%"}, {"volatiles", "72%"}}},
+		{Code: "CORJORYX-1-SAL-1", Kind: "wrecked relay", Resources: []game.SiteResource{sr("structural", "80", game.Unknown), sr("volatiles", "120", game.Unknown)}},
+		{Code: "NUNKA-BELT-1-SITE-17", Resources: []game.SiteResource{sr("structural", "57/57", 1), sr("carbon", "0/20", 0)}},
+		{Code: "DELTA-OBJ-3-SITE-0", Resources: []game.SiteResource{sr("carbon", "100%", 1), sr("volatiles", "72%", 0.72)}},
 		{Code: "CORJORYX-1-SAL-2"},
 	}
 	if len(l.Sites) != len(want) {
@@ -180,13 +180,47 @@ func TestSalvageAmountsComeFromDiscoveryTimesPercentLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := l.Sites[0].Resources; !slices.Equal(got, [][2]string{{"silicates", "60/120"}, {"rares", "0/45"}}) {
+	if got := l.Sites[0].Resources; !slices.Equal(got, []game.SiteResource{sr("silicates", "60/120", 0.5), sr("rares", "0/45", 0)}) {
 		t.Fatalf("SAL-1 = %v", got)
 	}
-	if got := l.Sites[1].Resources; !slices.Equal(got, [][2]string{{"carbon", "100%"}}) {
+	if got := l.Sites[1].Resources; !slices.Equal(got, []game.SiteResource{sr("carbon", "100%", 1)}) {
 		t.Fatalf("a site without a discovery event keeps its percentage, got %v", got)
 	}
 	if len(calls) != 2 || !strings.Contains(calls[1], "event=salvage.discovered") {
 		t.Fatalf("calls = %v", calls)
 	}
+}
+
+func TestLocationsBeingMinedAreReadAgainWithinAMinute(t *testing.T) {
+	calls := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls[r.URL.Path]++
+		_, _ = w.Write([]byte(`{"location": "x"}`))
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	f := New(&replicant.Client{BaseURL: srv.URL, HTTP: srv.Client()}, "tok", localstate.NewCache(t.TempDir(), clock), clock)
+	f.snap.Replicants = []game.Replicant{{Devices: []game.Device{{Code: "08115975", Location: "CORJORYX-1", Activity: game.Mining}}}}
+	ctx := context.Background()
+	_, _ = f.Location(ctx, "CORJORYX-1")
+	_, _ = f.Location(ctx, "CORJORYX-2")
+	now = now.Add(61 * time.Second)
+	_, _ = f.Location(ctx, "CORJORYX-1")
+	_, _ = f.Location(ctx, "CORJORYX-2")
+	if calls["/v1/locations/CORJORYX-1"] != 2 || calls["/v1/locations/CORJORYX-2"] != 1 {
+		t.Fatalf("a mined location should be read again after a minute, others stay cached: %v", calls)
+	}
+}
+
+func TestDepletionDropsThePlace(t *testing.T) {
+	for _, name := range []string{"salvage.depleted", "site.depleted", "mining.relocated", "mining.resource_depleted"} {
+		if keys := invalidations[name](game.Event{Location: "CORJORYX-1"}); !slices.Contains(keys, "locations/CORJORYX-1") {
+			t.Errorf("%s should drop the location, got %v", name, keys)
+		}
+	}
+}
+
+func sr(resource, amount string, left float64) game.SiteResource {
+	return game.SiteResource{Resource: resource, Amount: amount, Left: left}
 }

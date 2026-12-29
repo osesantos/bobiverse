@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/osesantos/bobiverse/internal/game"
 )
@@ -27,9 +28,27 @@ type locationResp struct {
 	LocationEvent map[string]any   `json:"location_event"`
 }
 
+// ttlMined is how long details stay cached where your drones are mining, so sites and scarcity follow the depletion.
+var ttlMined = time.Minute
+
+func (f *Feed) miningAt(code string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.snap.Replicants {
+		if slices.ContainsFunc(r.Devices, func(d game.Device) bool { return d.Location == code && d.Activity == game.Mining }) {
+			return true
+		}
+	}
+	return false
+}
+
 // Location reads one body's details through the cache, like systems: events that change it drop the entry.
 func (f *Feed) Location(ctx context.Context, code string) (game.Location, error) {
-	r, err := fetch[locationResp](ctx, f, "locations/"+code, "/v1/locations/"+url.PathEscape(code), nil, ttlSystem)
+	ttl := ttlSystem
+	if f.miningAt(code) {
+		ttl = ttlMined
+	}
+	r, err := fetch[locationResp](ctx, f, "locations/"+code, "/v1/locations/"+url.PathEscape(code), nil, ttl)
 	if err != nil && r.Location == "" && r.Planet == nil && r.Moon == nil && r.Belt == nil {
 		return game.Location{}, err
 	}
@@ -41,8 +60,11 @@ func (f *Feed) Location(ctx context.Context, code string) (game.Location, error)
 	return loc, err
 }
 
+// availability places the API's availability words on a 0..1 scale, like the belt scarcity gauge.
+var availability = map[string]float64{"scarce": 0.2, "low": 0.4, "moderate": 0.6, "high": 0.8, "rich": 1}
+
 func inPercent(s game.Site) bool {
-	return slices.ContainsFunc(s.Resources, func(r [2]string) bool { return strings.HasSuffix(r[1], "%") })
+	return slices.ContainsFunc(s.Resources, func(r game.SiteResource) bool { return strings.HasSuffix(r.Amount, "%") })
 }
 
 // discovered reads each salvage site's starting amounts from salvage.discovered events.
@@ -70,9 +92,8 @@ func withAmounts(sites []game.Site, start map[string]map[string]float64) []game.
 	for i, s := range out {
 		res := slices.Clone(s.Resources)
 		for j, r := range res {
-			pct, err := strconv.ParseFloat(strings.TrimSuffix(r[1], "%"), 64)
-			if n, ok := start[s.Code][r[0]]; ok && err == nil && strings.HasSuffix(r[1], "%") {
-				res[j][1] = fmt.Sprintf("%.0f/%.0f", math.Round(n*pct/100), n)
+			if n, ok := start[s.Code][r.Resource]; ok && strings.HasSuffix(r.Amount, "%") {
+				res[j].Amount = fmt.Sprintf("%.0f/%.0f", math.Round(n*r.Left), n)
 			}
 		}
 		out[i].Resources = res
@@ -212,17 +233,26 @@ func siteFrom(s map[string]any) game.Site {
 	site := game.Site{Code: cmp.Or(str(s, "designation"), str(s, "site"), str(s, "name")), Kind: strings.ReplaceAll(str(s, "salvage_type"), "_", " ")}
 	res, _ := s["resources"].(map[string]any)
 	for _, k := range resourceOrder(res) {
-		v := res[k]
-		if o, ok := v.(map[string]any); ok {
-			v = cmp.Or(o["remaining"], o["availability"])
+		r := game.SiteResource{Resource: k, Left: game.Unknown}
+		r.Amount, _ = scalar(res[k])
+		if o, ok := res[k].(map[string]any); ok {
+			left, hasLeft := o["remaining"].(float64)
+			start, hasStart := o["original"].(float64)
+			switch level, isLevel := availability[str(o, "availability")]; {
+			case hasLeft && hasStart && start > 0:
+				r.Amount, r.Left = fmt.Sprintf("%.0f/%.0f", left, start), left/start
+			case hasLeft:
+				r.Amount, _ = scalar(left)
+			case isLevel:
+				r.Amount, r.Left = str(o, "availability"), level
+			}
 		}
-		n, _ := scalar(v)
-		site.Resources = append(site.Resources, [2]string{k, n})
+		site.Resources = append(site.Resources, r)
 	}
 	pct, _ := s["resources_remaining_pct"].(map[string]any)
 	for _, k := range resourceOrder(pct) {
-		n, _ := scalar(pct[k])
-		site.Resources = append(site.Resources, [2]string{k, n + "%"})
+		n, _ := pct[k].(float64)
+		site.Resources = append(site.Resources, game.SiteResource{Resource: k, Amount: strconv.FormatFloat(n, 'f', -1, 64) + "%", Left: n / 100})
 	}
 	return site
 }

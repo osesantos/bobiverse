@@ -523,21 +523,18 @@ func (m *Model) locationLines(b game.Body) []string {
 		moons[i] = mn.Designation + " " + mn.Type
 	}
 	lines = append(lines, listRows("moons", moons, func(s string) string { return sText.Render(s) }, w)...)
-	for i, s := range l.Sites {
-		items := []string{s.Code}
+	if len(l.Sites) > 0 {
+		lines = append(lines, "", sMuted.Render("sites · left"))
+	}
+	for _, s := range l.Sites {
+		head := sText.Render(s.Code)
 		if s.Kind != "" {
-			items = append(items, s.Kind)
+			head += sMuted.Render(" · " + s.Kind)
 		}
+		lines = append(lines, head)
 		for _, r := range s.Resources {
-			items = append(items, strings.TrimSpace(r[0]+" "+r[1]))
+			lines = append(lines, fmt.Sprintf("%-11s %s", r.Resource, leftBars(r.Left, r.Amount)))
 		}
-		style := func(it string) string {
-			if it == s.Code {
-				return sText.Render(it)
-			}
-			return sMuted.Render(it)
-		}
-		lines = append(lines, listRows(map[bool]string{true: "sites"}[i == 0], items, style, w)...)
 	}
 	if mi := l.Mission; mi != nil {
 		lines = append(lines, "", sPrimary.Render("★ "+mi.Title)+sMuted.Render(fmt.Sprintf("  tier %d · enter for events here", mi.Tier)))
@@ -567,5 +564,14 @@ func scarcityBars(level string) string {
 	if !known {
 		return sMuted.Render(level)
 	}
-	return levelStyle(float64(n)/5).Render(strings.Repeat("▰", n)) + sMuted.Render(strings.Repeat("▱", 5-n)+" "+level)
+	return leftBars(float64(n)/5, level)
+}
+
+// leftBars draws how much is left on the same five-step scale, any bit left showing at least one step.
+func leftBars(left float64, label string) string {
+	if left < 0 {
+		return sMuted.Render(label)
+	}
+	n := min(int(math.Ceil(left*5)), 5)
+	return levelStyle(left).Render(strings.Repeat("▰", n)) + sMuted.Render(strings.Repeat("▱", 5-n)+" "+label)
 }

@@ -1891,17 +1891,14 @@ func TestLocationListsEachSiteWithItsResources(t *testing.T) {
 	m := newModel(t, &memKeys{})
 	m.w = 190
 	m.sysv = &systemView{locs: map[string]game.Location{"CORJORYX-1": {Code: "CORJORYX-1", Sites: []game.Site{
-		{Code: "CORJORYX-1-SAL-1", Kind: "wrecked relay", Resources: [][2]string{{"structural", "80"}, {"volatiles", "120"}}},
-		{Code: "CORJORYX-1-SAL-2"},
+		{Code: "CORJORYX-1-SAL-1", Kind: "wrecked relay", Resources: []game.SiteResource{sr("structural", "60/120", 0.5), sr("volatiles", "100%", 1), sr("rares", "0%", 0)}},
+		{Code: "CORJORYX-1-SAL-2", Resources: []game.SiteResource{sr("carbon", "57", game.Unknown)}},
 	}}}, locErr: map[string]string{}, fetching: map[string]bool{}}
 	out := ansi.Strip(strings.Join(m.locationLines(game.Body{Designation: "CORJORYX-1"}), "\n"))
-	for _, want := range []string{
-		"sites      CORJORYX-1-SAL-1\u00a0· wrecked relay\u00a0· structural 80\u00a0· volatiles 120",
-		"           CORJORYX-1-SAL-2",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in:\n%s", want, out)
-		}
+	want := "sites · left\nCORJORYX-1-SAL-1 · wrecked relay\nstructural  ▰▰▰▱▱ 60/120\nvolatiles   ▰▰▰▰▰ 100%\nrares       ▱▱▱▱▱ 0%\n" +
+		"CORJORYX-1-SAL-2\ncarbon      57"
+	if !strings.Contains(out, want) {
+		t.Fatalf("want\n%s\nin:\n%s", want, out)
 	}
 }
 
@@ -1982,4 +1979,8 @@ func TestDepositDoesNotStartWithTheStock(t *testing.T) {
 	if got := m.cmdp.args()["resources"]; got != "" {
 		t.Fatalf("deposit should start blank (empties the hold), got %q", got)
 	}
+}
+
+func sr(resource, amount string, left float64) game.SiteResource {
+	return game.SiteResource{Resource: resource, Amount: amount, Left: left}
 }

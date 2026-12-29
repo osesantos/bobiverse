@@ -52,6 +52,8 @@ var invalidations = map[string]func(e game.Event) []string{
 	"mining.stopped":           place,
 	"mining.resource_depleted": place,
 	"site.depleted":            place,
+	"salvage.depleted":         place,
+	"mining.relocated":         place,
 	"transport.delivered":      place,
 	"transport.collected":      place,
 }
