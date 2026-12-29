@@ -232,7 +232,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			p.confirm, cmd = p.confirm.Update(msg)
 			return cmd
 		}
-		if k == "y" {
+		if k == "y" || k == "enter" {
 			return m.sendCommand()
 		}
 	}
@@ -387,8 +387,8 @@ func (m *Model) commandOverlay(h int) string {
 			lines = append(lines, "", sBad.Render("This cannot be undone. Type "+p.target+" to confirm:"), p.confirm.View())
 			hints = "enter send when the code matches · esc close"
 		default:
-			lines = append(lines, "", sPrimary.Render("Send it? ")+sMuted.Render("y to send"))
-			hints = "y send · esc cancel"
+			lines = append(lines, "", sPrimary.Render("Send it? ")+sMuted.Render("enter or y to send"))
+			hints = "enter/y send · esc cancel"
 		}
 	case stageDone:
 		hints = "enter or esc close"

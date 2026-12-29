@@ -1264,3 +1264,30 @@ func TestUplinkIsTheLastStation(t *testing.T) {
 		t.Fatal("UPLINK must stay the last station")
 	}
 }
+
+func TestEnterAlsoConfirms(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a")
+	typeText(m, "scan")
+	send(m, "enter")
+	if m.cmdp.stage != stageReview || !strings.Contains(screen(m), "enter/y send") {
+		t.Fatal("review should offer enter or y")
+	}
+	send(m, "enter")
+	if len(stub(m).posts) != 1 || m.cmdp.stage != stageDone {
+		t.Fatal("enter should send like y")
+	}
+}
+
+func TestEnterWhileDryRunningSendsNothing(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a")
+	typeText(m, "tra")
+	send(m, "enter")
+	typeText(m, "SOL-BELT-1")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // opens review, dry run in flight
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // a quick second enter
+	if !m.cmdp.busy || len(stub(m).posts) != 0 {
+		t.Fatal("a second enter during the dry run must not send")
+	}
+}
