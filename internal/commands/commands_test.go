@@ -47,6 +47,16 @@ func TestBuildDeviceCommand(t *testing.T) {
 	}
 }
 
+func TestStartMiningNamesTheSiteWhenSeveralShareALocation(t *testing.T) {
+	r, err := get("start_mining").Build("A1B2C3D4", map[string]string{"resource_type": "structural", "target": "SOL-4-SAL-1"})
+	if err != nil || r.Body["target"] != "SOL-4-SAL-1" {
+		t.Fatalf("start_mining should send the site as target, got %v, %v", r, err)
+	}
+	if r, _ := get("start_mining").Build("A1B2C3D4", map[string]string{"resource_type": "structural"}); r.Body["target"] != nil {
+		t.Fatalf("a blank target stays out so the server picks, got %v", r)
+	}
+}
+
 func TestBuildReplicantCommand(t *testing.T) {
 	r, err := get("scan").Build("57F0F6C8", nil)
 	if err != nil || r.Path != "/v1/replicants/57F0F6C8/scan" || len(r.Body) != 0 {
