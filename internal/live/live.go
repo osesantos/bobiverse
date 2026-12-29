@@ -487,13 +487,14 @@ var sentences = map[string][]string{
 	"salvage.depleted":         {"salvage at {location} is depleted"},
 	"device.deployed":          {"deployed from {deployed_from}", "deployed"},
 	"device.stowed":            {"stowed in {stowed_in}", "stowed"},
-	"travel.departed":          {"{travel_type} to {destination}"},
+	"travel.departed":          {"{travel_type} to {destination}, arriving in {travel_time_seconds|dur}", "{travel_type} to {destination}"},
 	"travel.arrived":           {"arrived at {destination} from {origin}", "arrived at {destination}"},
 	"travel.cancelled":         {"travel to {destination} cancelled"},
 	"blueprint.unlocked":       {"{device_type} blueprint unlocked ({source})", "{device_type} blueprint unlocked"},
 	"print.started":            {"printing {device_type}"},
 	"print.completed":          {"{device_type} printed"},
-	"scan.completed":           {"scan of {target} complete", "scan complete"},
+	"scan.started":             {"scanning {scan_type} {scan_target}, done in {eta_seconds|dur}", "scanning {scan_type} {scan_target}", "scanning {scan_target}"},
+	"scan.completed":           {"{scan_type} {scan_target} scanned", "{scan_target} scanned", "scan complete"},
 }
 
 // sentence phrases an event from its templates; false when none fits the payload.
@@ -524,7 +525,8 @@ func eventDetail(name string, p map[string]any) string {
 	return s
 }
 
-// fill replaces {key} with payload values; false when any key is missing or empty. Underscores read as spaces.
+// fill replaces {key} with payload values, and {key|dur} with seconds as a duration such as "3m 20s";
+// false when any key is missing or empty.
 func fill(tmpl string, p map[string]any) (string, bool) {
 	var b strings.Builder
 	for {
@@ -534,11 +536,19 @@ func fill(tmpl string, p map[string]any) (string, bool) {
 			return b.String(), true
 		}
 		end := strings.IndexByte(tmpl[open:], '}')
-		v, ok := scalar(p[tmpl[open+1:open+end]])
+		key, format, _ := strings.Cut(tmpl[open+1:open+end], "|")
+		v, ok := scalar(p[key])
 		if !ok || v == "" {
 			return "", false
 		}
-		if tmpl[open+1:open+end] == "travel_type" {
+		if format == "dur" {
+			secs, isNum := p[key].(float64)
+			if !isNum {
+				return "", false
+			}
+			v = game.Duration(time.Duration(secs+0.5) * time.Second)
+		}
+		if key == "travel_type" {
 			v = strings.ReplaceAll(v, "_", " ")
 		}
 		b.WriteString(tmpl[:open] + v)

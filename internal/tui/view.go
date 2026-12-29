@@ -283,11 +283,7 @@ func (m *Model) fleetView(h int) string {
 	var rows []string
 	rows = append(rows, sMuted.Render(fmt.Sprintf("  %-9s %-8s %-11s %-22s %-13s %-13s %s", "CODE", "NAME", "STATE", "LOCATION", "HULL", "ENERGY", "TASK")))
 	for i, r := range m.snap.Replicants {
-		task := sMuted.Render("—")
-		if r.Task != nil {
-			task = progress(r.Task.Progress(m.now), 10, pal.Primary) + " T-" + eta(r.Task.EndsAt.Sub(m.now))
-		}
-		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gaugeOrNA(r.Hull, 8), gaugeOrNA(r.Energy, 8), task)
+		row := fmt.Sprintf("%-9s %-8s %s %-9s %-22s %s %s %s", r.Code, r.Name, activityGlyph(string(r.Activity)), r.Activity, r.Location, gaugeOrNA(r.Hull, 8), gaugeOrNA(r.Energy, 8), m.taskCell(r.Task))
 		if i == m.sel {
 			row = sSel.Render("▸ ") + row
 		} else {
@@ -304,13 +300,14 @@ func (m *Model) fleetView(h int) string {
 		return m.deviceOverlay(h)
 	}
 	r, _ := m.selected()
-	var dev []string
+	dev := []string{sMuted.Render(fmt.Sprintf("    %-9s %-16s %-6s  %-22s %-12s %s", "CODE", "TYPE", "", "LOCATION", "RESOURCE", "TASK"))}
 	for i, d := range r.Devices {
 		host := "      "
 		if d.Host {
 			host = sPrimary.Render("⬢ host")
 		}
-		row := fmt.Sprintf("%s %s  %-16s %s  %-22s %s", activityGlyph(string(d.Activity)), d.Code, d.Type, host, d.Location, sMuted.Render(d.Resource))
+		row := fmt.Sprintf("%s %-9s %-16s %s  %-22s %s %s", activityGlyph(string(d.Activity)), d.Code, d.Type, host, d.Location,
+			sMuted.Render(fmt.Sprintf("%-12s", d.Resource)), m.taskCell(d.Task))
 		if m.fleetDev && i == clamp(m.devSel, len(r.Devices)) {
 			row = sSel.Render("▸ ") + row
 		} else {
@@ -318,7 +315,7 @@ func (m *Model) fleetView(h int) string {
 		}
 		dev = append(dev, row)
 	}
-	if len(dev) == 0 {
+	if len(r.Devices) == 0 {
 		dev = []string{sMuted.Render("no devices")}
 	}
 	title := "DEVICES · " + strings.ToUpper(r.Name)
@@ -572,4 +569,12 @@ func eventStyle(e game.Event) lipgloss.Style {
 		return sWarn
 	}
 	return categoryStyle(e.Category)
+}
+
+// taskCell is the TASK column shared by the replicant and device tables: progress and countdown, or a dash.
+func (m *Model) taskCell(t *game.Task) string {
+	if t == nil {
+		return sMuted.Render("—")
+	}
+	return progress(t.Progress(m.now), 10, pal.Primary) + " T-" + eta(t.EndsAt.Sub(m.now))
 }

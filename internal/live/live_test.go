@@ -316,6 +316,10 @@ func TestEventSentences(t *testing.T) {
 			"carbon ran out at CORJORYX-BELT-1-SITE-0 after 66 mined"},
 		{"site.depleted", map[string]any{"site": "CORJORYX-BELT-1-SITE-0"}, "CORJORYX-BELT-1-SITE-0 is depleted"},
 		{"salvage.depleted", map[string]any{"location": "SOL-4"}, "salvage at SOL-4 is depleted"},
+		{"scan.started", map[string]any{"completes_at": "2026-12-29T01:08:18.840947Z", "eta_seconds": 200.0, "scan_target": "CORJORYX-5", "scan_type": "planet"},
+			"scanning planet CORJORYX-5, done in 3m 20s"},
+		{"scan.completed", map[string]any{"scan_target": "CORJORYX-5", "scan_type": "planet"}, "planet CORJORYX-5 scanned"},
+		{"travel.departed", map[string]any{"travel_type": "cruise", "destination": "X", "travel_time_seconds": 87.8}, "cruise to X, arriving in 1m 28s"},
 		{"travel.departed", map[string]any{"destination": "X"}, "destination=X"},
 		{"weird.event", map[string]any{"a": "", "b": "2"}, "b=2"},
 	} {

@@ -1017,7 +1017,7 @@ func TestFleetColumnsAlign(t *testing.T) {
 	send(m, "2")
 	var taskCols []int
 	for _, l := range strings.Split(screen(m), "\n") {
-		if i := strings.Index(l, "TASK"); i >= 0 {
+		if i := strings.Index(l, "TASK"); i >= 0 && strings.Contains(l, "HULL") {
 			taskCols = append(taskCols, ansi.StringWidth(l[:i]))
 		}
 		if i := strings.Index(l, "T-"); i >= 0 && strings.Contains(l, "Riker") {
@@ -1249,7 +1249,7 @@ func TestShortfall(t *testing.T) {
 	if len(got) != 1 || got["structural"] != 60 {
 		t.Fatalf("shortfall = %v", got)
 	}
-	if printDuration(100*time.Second) != "1m 40s" || printDuration(80*time.Minute) != "1h 20m" || printDuration(4*time.Hour) != "4h" {
+	if game.Duration(100*time.Second) != "1m 40s" || game.Duration(80*time.Minute) != "1h 20m" || game.Duration(4*time.Hour) != "4h" {
 		t.Fatal("print durations should read like the docs")
 	}
 }
@@ -1462,5 +1462,25 @@ func TestSystemTravelOffersEveryUnitThatCanTravel(t *testing.T) {
 	send(m, "y")
 	if p := stub(m).posts; len(p) != 2 || p[1].body["dry_run"] != nil {
 		t.Fatalf("y should send the real travel, posts = %+v", p)
+	}
+}
+
+func TestDeviceListShowsTasksAligned(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	d := &m.snap.Replicants[0].Devices[3]
+	d.Task = &game.Task{Label: "scan CORJORYX-5", StartedAt: t0, EndsAt: t0.Add(200 * time.Second)}
+	send(m, "2", "enter")
+	var header, row int = -1, -1
+	for _, l := range strings.Split(screen(m), "\n") {
+		plain := ansi.Strip(l)
+		if strings.Contains(plain, "RESOURCE") {
+			header = ansi.StringWidth(plain[:strings.Index(plain, "TASK")])
+		}
+		if strings.Contains(plain, d.Code) && strings.Contains(plain, "T-03:20") {
+			row = ansi.StringWidth(plain[:strings.Index(plain, "T-03:20")]) - 11
+		}
+	}
+	if header < 0 || row < 0 || header != row {
+		t.Fatalf("device task should sit under the TASK header, header=%d row=%d", header, row)
 	}
 }

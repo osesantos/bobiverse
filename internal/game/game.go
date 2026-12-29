@@ -1,7 +1,10 @@
 // Package game holds the read-only view of the fleet that clients render.
 package game
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Resource names come from the Replicant Space docs; the list is not yet complete.
 var Resources = []string{"structural", "conductive", "carbon", "silicates", "volatiles", "rares"}
@@ -145,4 +148,20 @@ type Snapshot struct {
 	Events         []Event
 	Objectives     []Objective
 	Sync           Sync
+}
+
+// Duration reads like the game's own docs: "45s", "3m 20s", "1h 20m", "4h".
+func Duration(d time.Duration) string {
+	h, m, s := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	switch {
+	case h > 0 && m > 0:
+		return fmt.Sprintf("%dh %dm", h, m)
+	case h > 0:
+		return fmt.Sprintf("%dh", h)
+	case m > 0 && s > 0:
+		return fmt.Sprintf("%dm %ds", m, s)
+	case m > 0:
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%ds", s)
 }

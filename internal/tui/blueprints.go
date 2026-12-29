@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -24,21 +23,6 @@ func shortfall(cost, inv map[string]int) map[string]int {
 		}
 	}
 	return out
-}
-
-func printDuration(d time.Duration) string {
-	h, mnt, s := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
-	switch {
-	case h > 0 && mnt > 0:
-		return fmt.Sprintf("%dh %dm", h, mnt)
-	case h > 0:
-		return fmt.Sprintf("%dh", h)
-	case mnt > 0 && s > 0:
-		return fmt.Sprintf("%dm %ds", mnt, s)
-	case mnt > 0:
-		return fmt.Sprintf("%dm", mnt)
-	}
-	return fmt.Sprintf("%ds", s)
 }
 
 // printContext is the replicant whose printer is considered and the inventory at its location.
@@ -84,7 +68,7 @@ func (m *Model) blueprintsView(h int) string {
 		if len(shortfall(b.Cost, inv)) > 0 {
 			mark = sMuted.Render("✘")
 		}
-		row := fmt.Sprintf("%-24s %8s  %s", b.DeviceType, printDuration(b.PrintTime), mark)
+		row := fmt.Sprintf("%-24s %8s  %s", b.DeviceType, game.Duration(b.PrintTime), mark)
 		if i == clamp(m.bpSel, len(m.snap.Blueprints)) {
 			row = sSel.Render("▸ ") + row
 		} else {
@@ -117,7 +101,7 @@ func (m *Model) blueprintDetail(r game.Replicant, inv map[string]int, textW int)
 	if b.Short != "" {
 		lines = append(lines, sText.Render(b.Short), "")
 	}
-	lines = append(lines, sMuted.Render("print time ")+sPrimary.Render(printDuration(b.PrintTime)))
+	lines = append(lines, sMuted.Render("print time ")+sPrimary.Render(game.Duration(b.PrintTime)))
 	if len(b.Features) > 0 {
 		lines = append(lines, sMuted.Render("features   ")+sText.Render(strings.Join(b.Features, " · ")))
 	}
