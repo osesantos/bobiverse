@@ -897,7 +897,7 @@ func TestCommandMenusFollowSelection(t *testing.T) {
 		t.Fatal("a on a replicant should list replicant commands")
 	}
 	send(m, "esc", "enter", "j", "j", "j", "a")
-	if m.cmdp == nil || !slices.Equal(names(m.cmdp.options), []string{"stow", "recall", "start_mining"}) {
+	if m.cmdp == nil || !slices.Equal(names(m.cmdp.options), []string{"stow", "recall", "start_mining", "travel"}) {
 		t.Fatalf("an idle drone offers catalogue ∩ available_commands, got %v", names(m.cmdp.options))
 	}
 }
@@ -1131,7 +1131,7 @@ func TestDevicePopupDetailsAndLogs(t *testing.T) {
 	if m.devp == nil || m.devp.code != "A1B2C3D4" || m.devp.loaded {
 		t.Fatal("enter on a device should open its details, without fetching logs yet")
 	}
-	out := screen(m)
+	out := strings.ReplaceAll(screen(m), "\u00a0", " ") // list separators use a non-breaking space
 	for _, want := range []string{"DEVICE · A1B2C3D4", "DETAILS", "mining (carbon)", "condition", "cruise · mine · stow", "128 mined"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("details missing %q", want)
@@ -1375,5 +1375,45 @@ func TestDepletionStandsOut(t *testing.T) {
 	}
 	if eventStyle(game.Event{Name: "mining.started", Category: "mining"}).Render("x") != sGood.Render("x") {
 		t.Fatal("other mining events keep the mining colour")
+	}
+}
+
+func TestLongCommandListWrapsInDetails(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	d := &m.snap.Replicants[0].Devices[1]
+	d.Type, d.Features = "survey_drone", []string{"cruise", "survey", "stow"}
+	d.Commands = []string{"change_owner", "deactivate", "decommission", "deploy", "recall", "scan", "search", "stow", "travel"}
+	send(m, "2", "enter", "j", "enter")
+	out := screen(m)
+	for _, c := range d.Commands {
+		if !strings.Contains(out, c) {
+			t.Errorf("command %q should be visible", c)
+		}
+	}
+	if strings.Contains(out, "…") {
+		t.Error("no list should be cut off")
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimLeft(ansi.Strip(l), "│ "), "·") {
+			t.Errorf("a wrapped line must not start with a separator: %q", l)
+		}
+	}
+	if !strings.Contains(out, "bright ones are in the a menu") {
+		t.Error("the legend should explain the two colours")
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if ansi.StringWidth(l) > 140 {
+			t.Fatalf("line too wide: %d", ansi.StringWidth(l))
+		}
+	}
+}
+
+func TestListRowsAlignContinuationLines(t *testing.T) {
+	rows := listRows("commands", []string{"aaaaaaaaaa", "bbbbbbbbbb", "cccccccccc"}, func(s string) string { return s }, 30)
+	if len(rows) < 2 {
+		t.Fatalf("a long list should wrap, got %q", rows)
+	}
+	if !strings.HasPrefix(ansi.Strip(rows[1]), strings.Repeat(" ", 11)) || strings.HasPrefix(ansi.Strip(rows[1]), strings.Repeat(" ", 12)) {
+		t.Fatalf("continuation should sit under the first item: %q", ansi.Strip(rows[1]))
 	}
 }

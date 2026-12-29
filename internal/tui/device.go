@@ -8,7 +8,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/osesantos/bobiverse/internal/commands"
 	"github.com/osesantos/bobiverse/internal/game"
 )
 
@@ -151,19 +153,48 @@ func (m *Model) deviceDetails(d game.Device, textW int) []string {
 	if d.Directive != "" {
 		lines = append(lines, row("directive", sText.Render(d.Directive)))
 	}
-	if len(d.Features) > 0 {
-		lines = append(lines, row("features", sText.Render(strings.Join(d.Features, " · "))))
-	}
+	plain := func(s string) string { return sText.Render(s) }
+	lines = append(lines, listRows("features", d.Features, plain, textW)...)
 	if d.Commands != nil {
-		lines = append(lines, row("commands", sText.Render(strings.Join(d.Commands, " · "))))
+		sendable := map[string]bool{}
+		for _, c := range commands.For(commands.Device, d.Commands) {
+			sendable[c.Name] = true
+		}
+		lines = append(lines, listRows("commands", d.Commands, func(c string) string {
+			if sendable[c] {
+				return sText.Render(c)
+			}
+			return sMuted.Render(c)
+		}, textW)...)
+		lines = append(lines, row("", sMuted.Render("bright ones are in the a menu")))
 	}
-	if len(d.Tags) > 0 {
-		lines = append(lines, row("tags", sPrimary.Render(strings.Join(d.Tags, " · "))))
-	}
+	lines = append(lines, listRows("tags", d.Tags, func(s string) string { return sPrimary.Render(s) }, textW)...)
 	if d.Description != "" {
 		lines = append(lines, "", sMuted.Render(d.Description))
 	}
 	return lines
+}
+
+// listRows lays out a labelled list across as many lines as it needs, continuation lines aligned under the first item.
+func listRows(label string, items []string, style func(string) string, width int) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	const indent = 11
+	styled := make([]string, len(items))
+	for i, it := range items {
+		styled[i] = style(it)
+	}
+	wrapped := strings.Split(ansi.Wrap(strings.Join(styled, sMuted.Render("\u00a0· ")), max(width-indent, 10), " "), "\n")
+	out := make([]string, len(wrapped))
+	for i, l := range wrapped {
+		prefix := strings.Repeat(" ", indent)
+		if i == 0 {
+			prefix = sMuted.Render(fmt.Sprintf("%-10s ", label))
+		}
+		out[i] = prefix + strings.TrimLeft(l, " ")
+	}
+	return out
 }
 
 func (m *Model) deviceLogLines() []string {

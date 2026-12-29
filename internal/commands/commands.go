@@ -70,7 +70,11 @@ var Catalogue = []Command{
 		Args: []Arg{{Name: "resource_type", Kind: Resource, Required: true}}},
 	{Name: "retarget", Summary: "Switch the mined resource", Scope: Device, Tier: Safe,
 		Args: []Arg{{Name: "resource_type", Kind: Resource, Required: true}}},
-	{Name: "deactivate", Summary: "Stop what the device is doing", Scope: Device, Tier: Safe},
+	{Name: "deactivate", Summary: "Stop what the device is doing (a searching drone loses its site)", Scope: Device, Tier: Safe},
+	{Name: "travel", Summary: "Fly the device to a location in this system", Scope: Device, Tier: Costly, Preview: true,
+		Args: []Arg{{Name: "destination", Required: true, Hint: "CORJORYX-2, or a belt such as CORJORYX-BELT-1"}}},
+	{Name: "scan", Summary: "Scan the planet, moon or belt the drone is at", Scope: Device, Tier: Safe},
+	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
 }
 
 // For lists the catalogue commands for a scope. For devices, available is the server's available_commands;

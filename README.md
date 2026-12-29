@@ -94,7 +94,7 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 | Selection | Commands (first slice) |
 |---|---|
 | Replicant | `travel` (costly, dry run first), `scan`, `print` (costly) |
-| Device | `deploy`, `stow`, `recall`, `start_mining`, `retarget`, `deactivate`, offered only when the device's `available_commands` includes them |
+| Device | `deploy`, `stow`, `recall`, `start_mining`, `retarget`, `deactivate`, `travel` (costly, dry run first), and for survey drones `scan` and `search`; offered only when the device's `available_commands` includes them |
 
 - 🧭 The host vessel is listed first among the devices (`⬢ host`).
 - 🔍 `enter` on a device opens it with two tabs, switched with `tab`:

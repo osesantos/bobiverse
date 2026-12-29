@@ -14,8 +14,14 @@ func names(cs []Command) []string {
 	return out
 }
 
+// get finds a command by name in either scope; getIn when the scope matters, as for scan and travel.
 func get(name string) Command {
 	i := slices.IndexFunc(Catalogue, func(c Command) bool { return c.Name == name })
+	return Catalogue[i]
+}
+
+func getIn(scope Scope, name string) Command {
+	i := slices.IndexFunc(Catalogue, func(c Command) bool { return c.Name == name && c.Scope == scope })
 	return Catalogue[i]
 }
 
@@ -26,7 +32,7 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 6 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 9 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -81,5 +87,25 @@ func TestInvalidates(t *testing.T) {
 		if !slices.Contains(keys, k) {
 			t.Errorf("print should invalidate %s", k)
 		}
+	}
+}
+
+func TestSurveyDroneCommands(t *testing.T) {
+	got := names(For(Device, []string{"change_owner", "deactivate", "decommission", "deploy", "recall", "scan", "search", "stow", "travel"}))
+	for _, want := range []string{"scan", "search", "travel"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("a survey drone should be offered %s, got %v", want, got)
+		}
+	}
+	r, err := getIn(Device, "search").Build("46720931", nil)
+	if err != nil || r.Path != "/v1/devices/46720931" || r.Body["command"] != "search" {
+		t.Fatalf("search = %+v %v", r, err)
+	}
+	if r, _ := getIn(Device, "scan").Build("46720931", nil); r.Path != "/v1/devices/46720931" || r.Body["command"] != "scan" {
+		t.Fatalf("device scan must go to the device endpoint, got %+v", r)
+	}
+	p, ok, err := getIn(Device, "travel").BuildPreview("46720931", map[string]string{"destination": "CORJORYX-2"})
+	if !ok || err != nil || p.Path != "/v1/devices/46720931" || p.Body["command"] != "travel" || p.Body["dry_run"] != true {
+		t.Fatalf("device travel should dry-run on the device endpoint, got %+v %v %v", p, ok, err)
 	}
 }
