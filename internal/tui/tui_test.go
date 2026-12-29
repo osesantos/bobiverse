@@ -893,13 +893,21 @@ func TestFleetDrillDownToDevices(t *testing.T) {
 func TestCommandMenusFollowSelection(t *testing.T) {
 	m, _ := commandModel(t)
 	send(m, "2", "a")
-	if m.cmdp == nil || !slices.Equal(names(m.cmdp.options), []string{"travel", "scan", "print"}) {
+	if m.cmdp == nil || !slices.Equal(entryNames(m.cmdp.entries), []string{"travel", "scan", "print"}) {
 		t.Fatal("a on a replicant should list replicant commands")
 	}
 	send(m, "esc", "enter", "j", "j", "j", "a")
-	if m.cmdp == nil || !slices.Equal(names(m.cmdp.options), []string{"stow", "recall", "start_mining", "travel"}) {
-		t.Fatalf("an idle drone offers catalogue ∩ available_commands, got %v", names(m.cmdp.options))
+	if m.cmdp == nil || !slices.Equal(entryNames(m.cmdp.entries), []string{"stow", "recall", "start_mining", "travel"}) {
+		t.Fatalf("an idle drone offers catalogue ∩ available_commands, got %v", entryNames(m.cmdp.entries))
 	}
+}
+
+func entryNames(es []cmdEntry) []string {
+	var out []string
+	for _, e := range es {
+		out = append(out, e.cmd.Name)
+	}
+	return out
 }
 
 func names(cs []commands.Command) []string {
@@ -1065,7 +1073,7 @@ func TestTravelFromSystemIsPrefilled(t *testing.T) {
 	send(m, "3", "enter", "right", "right")
 	body := m.sysv.sys.Bodies[2].Designation
 	send(m, "a")
-	if m.cmdp == nil || names(m.cmdp.options)[0] != "travel" {
+	if m.cmdp == nil || entryNames(m.cmdp.entries)[0] != "travel" {
 		t.Fatal("a in the system view should offer travel")
 	}
 	send(m, "enter", "enter")
@@ -1415,5 +1423,44 @@ func TestListRowsAlignContinuationLines(t *testing.T) {
 	}
 	if !strings.HasPrefix(ansi.Strip(rows[1]), strings.Repeat(" ", 11)) || strings.HasPrefix(ansi.Strip(rows[1]), strings.Repeat(" ", 12)) {
 		t.Fatalf("continuation should sit under the first item: %q", ansi.Strip(rows[1]))
+	}
+}
+
+func TestSystemTravelOffersEveryUnitThatCanTravel(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "3", "enter", "right", "right")
+	dest := m.sysv.sys.Bodies[2].Designation
+	send(m, "a")
+	var labels []string
+	for _, e := range m.cmdp.entries {
+		labels = append(labels, e.label)
+	}
+	joined := strings.Join(labels, "|")
+	for _, want := range []string{"Bob-1 · heaven vessel", "Riker", "mining_drone B0C1E5A2"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("travel menu should offer %q, got %v", want, labels)
+		}
+	}
+	if strings.Contains(joined, "A1B2C3D4") {
+		t.Error("a drone whose available_commands lack travel must not be offered")
+	}
+	if !strings.HasPrefix(labels[0], "Bob-1") {
+		t.Errorf("units already in this system should come first, got %v", labels)
+	}
+	if out := screen(m); !strings.Contains(out, "Destination  "+dest) {
+		t.Error("the menu should name the destination")
+	}
+	typeText(m, "b0c1")
+	if vis := m.cmdp.visible(); len(vis) != 1 || vis[0].target != "B0C1E5A2" {
+		t.Fatalf("typing should filter by unit, got %v", vis)
+	}
+	send(m, "enter", "enter")
+	p := stub(m).posts
+	if len(p) != 1 || p[0].path != "/v1/devices/B0C1E5A2" || p[0].body["command"] != "travel" || p[0].body["destination"] != dest || p[0].body["dry_run"] != true {
+		t.Fatalf("the drone should dry-run its own travel to %s, posts = %+v", dest, p)
+	}
+	send(m, "y")
+	if p := stub(m).posts; len(p) != 2 || p[1].body["dry_run"] != nil {
+		t.Fatalf("y should send the real travel, posts = %+v", p)
 	}
 }

@@ -67,7 +67,8 @@ func (m *Model) printBlueprint() tea.Cmd {
 	}
 	i := slices.IndexFunc(commands.Catalogue, func(c commands.Command) bool { return c.Name == "print" })
 	m.cmdp = &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code, replicantCode: r.Code, star: r.Star,
-		options: []commands.Command{commands.Catalogue[i]}, prefill: map[string]string{"device_type": b.DeviceType}}
+		prefill: map[string]string{"device_type": b.DeviceType}}
+	m.cmdp.entries = m.cmdp.sameTarget([]commands.Command{commands.Catalogue[i]})
 	return m.cmdp.choose(commands.Catalogue[i])
 }
 

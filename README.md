@@ -120,7 +120,7 @@ On STARMAP, `enter` opens the selected star's SYSTEM view. `esc` goes back.
 - 🪐 One orbit line on a log scale, so a planet at 0.08 AU and the Oort cloud at 2,676 AU fit together. The habitable zone is shaded above.
 - 🔭 `←`/`→` picks a body. Its panel shows type, distance, moons, salvage and belt resources as gauges. The system panel shows the star, habitable zone, entry point, life, mining bonus, stations and shops.
 - ▲ marks your replicants; dots under a planet are its moons.
-- 🚀 `a` on a body offers travel there, with the destination filled in, and scan when the system is unscanned.
+- 🚀 `a` on a body offers travel there for **every unit that can travel**: each replicant's vessel and every device whose `available_commands` include `travel`, units in this system first. Type part of a name or code to filter. The destination is filled in and the dry run runs first. Scan is offered too when the system is unscanned.
 - 💾 Data comes from `GET /v1/locations/{STAR}`, cached 10 minutes. A scan clears that entry, and its result offers `v` to open the map.
 
 ## Blueprints

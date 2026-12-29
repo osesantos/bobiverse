@@ -33,7 +33,8 @@ type cmdPopup struct {
 	star          string            // the replicant's system, refreshed after a scan
 	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
 	offset        int               // first visible line when the popup scrolls
-	options       []commands.Command
+	entries       []cmdEntry
+	heading       string // replaces the "Target" line when entries have their own targets
 	filter        string
 	pick          int
 
@@ -63,14 +64,39 @@ type cmdSentMsg struct {
 // Invalidator is implemented by feeds that cache API data, so a command can refresh just what it changed.
 type Invalidator interface{ Invalidate(keys ...string) }
 
-func (p *cmdPopup) visible() []commands.Command {
-	var out []commands.Command
-	for _, c := range p.options {
-		if strings.Contains(c.Name, p.filter) {
-			out = append(out, c)
+// cmdEntry is one menu row: a command and who receives it. Most menus share one target;
+// the SYSTEM menu offers the same command to every unit that can carry it out.
+type cmdEntry struct {
+	cmd           commands.Command
+	target, label string
+	replicantCode string
+	star          string
+	note          string
+}
+
+// sameTarget turns a command list into entries that all go to the popup's own target.
+func (p *cmdPopup) sameTarget(cmds []commands.Command) []cmdEntry {
+	out := make([]cmdEntry, len(cmds))
+	for i, c := range cmds {
+		out[i] = cmdEntry{cmd: c, target: p.target, label: p.label, replicantCode: p.replicantCode, star: p.star}
+	}
+	return out
+}
+
+func (p *cmdPopup) visible() []cmdEntry {
+	var out []cmdEntry
+	for _, e := range p.entries {
+		if strings.Contains(e.cmd.Name, p.filter) || strings.Contains(strings.ToLower(e.label), p.filter) {
+			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// pickEntry adopts the entry's target, then continues as choose does.
+func (p *cmdPopup) pickEntry(e cmdEntry) tea.Cmd {
+	p.scope, p.target, p.label, p.replicantCode, p.star = e.cmd.Scope, e.target, e.label, e.replicantCode, e.star
+	return p.choose(e.cmd)
 }
 
 // canCommand reports why commands are unavailable, or "" when they can be sent.
@@ -102,15 +128,17 @@ func (m *Model) openCommands() {
 	if !ok {
 		return
 	}
-	p := &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code, replicantCode: r.Code, star: r.Star, options: commands.For(commands.Replicant, nil)}
+	p := &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code, replicantCode: r.Code, star: r.Star}
+	cmds := commands.For(commands.Replicant, nil)
 	if m.fleetDev {
 		d, ok := m.selectedDevice()
 		if !ok {
 			return
 		}
 		p.scope, p.target, p.label = commands.Device, d.Code, d.Type+" "+d.Code
-		p.options = commands.For(commands.Device, d.Commands)
+		cmds = commands.For(commands.Device, d.Commands)
 	}
+	p.entries = p.sameTarget(cmds)
 	m.cmdp = p
 }
 
@@ -187,10 +215,11 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			p.pick = 0
 		case "enter":
 			if len(vis) > 0 {
-				return p.choose(vis[clamp(p.pick, len(vis))])
+				return p.pickEntry(vis[clamp(p.pick, len(vis))])
 			}
 		default:
-			if len(k) == 1 && (k[0] == '_' || k[0] >= 'a' && k[0] <= 'z') {
+			k = strings.ToLower(k)
+			if len(k) == 1 && (strings.ContainsRune("_-", rune(k[0])) || k[0] >= 'a' && k[0] <= 'z' || k[0] >= '0' && k[0] <= '9') {
 				p.filter += k
 				p.pick = 0
 			}
@@ -333,7 +362,11 @@ func (m *Model) commandOverlay(h int) string {
 	p := m.cmdp
 	w := min(m.w-8, 90)
 	textW := w - 4
-	lines := []string{sMuted.Render("Target  ") + sPrimary.Render(p.label), ""}
+	head := sMuted.Render("Target  ") + sPrimary.Render(p.label)
+	if p.heading != "" && p.stage == stagePick {
+		head = p.heading
+	}
+	lines := []string{head, ""}
 	title := "COMMAND"
 	var hints string
 	switch p.stage {
@@ -344,8 +377,12 @@ func (m *Model) commandOverlay(h int) string {
 		if len(vis) == 0 {
 			lines = append(lines, sMuted.Render("no commands available for this selection"))
 		}
-		for i, c := range vis {
+		for i, e := range vis {
+			c := e.cmd
 			row := fmt.Sprintf("%-14s %s %s", c.Name, tierStyle(c.Tier).Render(fmt.Sprintf("%-8s", c.Tier)), sMuted.Render(c.Summary))
+			if p.heading != "" {
+				row = fmt.Sprintf("%-8s %s %s", c.Name, sText.Render(fmt.Sprintf("%-34s", e.label)), sMuted.Render(e.note))
+			}
 			if i == clamp(p.pick, len(vis)) {
 				row = sSel.Render("▸ ") + row
 			} else {

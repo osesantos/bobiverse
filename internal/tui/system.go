@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -80,26 +81,55 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 	return nil
 }
 
-// systemCommands offers travel to the selected body for the selected replicant, plus a scan when the system is unscanned.
+// systemCommands offers travel to the selected body for every unit that can travel, units already in this
+// system first, plus a scan by a replicant here when the system is unscanned.
 func (m *Model) systemCommands() tea.Cmd {
 	v := m.sysv
 	if why := m.canCommand(); why != "" {
 		m.flash(fmt.Errorf("%s", why), "")
 		return nil
 	}
-	r, ok := m.selected()
-	if !ok || len(v.sys.Bodies) == 0 {
+	if len(v.sys.Bodies) == 0 {
 		return nil
 	}
-	b := v.sys.Bodies[v.body]
-	opts := []commands.Command{}
-	for _, c := range commands.For(commands.Replicant, nil) {
-		if c.Name == "travel" || (c.Name == "scan" && !v.sys.Scanned && r.Star == v.star) {
-			opts = append(opts, c)
+	dest := v.sys.Bodies[v.body].Designation
+	travel := map[commands.Scope]commands.Command{}
+	var scan *commands.Command
+	for _, c := range commands.Catalogue {
+		if c.Name == "travel" {
+			travel[c.Scope] = c
+		}
+		if c.Name == "scan" && c.Scope == commands.Replicant {
+			scan = &c
 		}
 	}
-	m.cmdp = &cmdPopup{scope: commands.Replicant, target: r.Code, label: r.Name + " " + r.Code + " → " + b.Designation,
-		replicantCode: r.Code, star: r.Star, options: opts, prefill: map[string]string{"destination": b.Designation}}
+	var here, away, extra []cmdEntry
+	add := func(e cmdEntry, star string) {
+		if star == v.star {
+			here = append(here, e)
+		} else {
+			away = append(away, e)
+		}
+	}
+	for _, r := range m.snap.Replicants {
+		vessel := "vessel"
+		for _, d := range r.Devices {
+			if d.Host {
+				vessel = strings.ReplaceAll(d.Type, "_", " ")
+			}
+		}
+		add(cmdEntry{cmd: travel[commands.Replicant], target: r.Code, label: r.Name + " · " + vessel, replicantCode: r.Code, star: r.Star, note: r.Location}, r.Star)
+		if scan != nil && !v.sys.Scanned && r.Star == v.star {
+			extra = append(extra, cmdEntry{cmd: *scan, target: r.Code, label: r.Name + " (system not scanned)", replicantCode: r.Code, star: r.Star})
+		}
+		for _, d := range r.Devices {
+			if !d.Host && (d.Commands == nil || slices.Contains(d.Commands, "travel")) {
+				add(cmdEntry{cmd: travel[commands.Device], target: d.Code, label: d.Type + " " + d.Code, replicantCode: r.Code, star: r.Star, note: d.Location}, r.Star)
+			}
+		}
+	}
+	m.cmdp = &cmdPopup{heading: sMuted.Render("Destination  ") + sPrimary.Render(dest),
+		entries: append(append(here, away...), extra...), prefill: map[string]string{"destination": dest}}
 	return nil
 }
 
