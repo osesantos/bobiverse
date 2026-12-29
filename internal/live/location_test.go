@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -223,4 +224,57 @@ func TestDepletionDropsThePlace(t *testing.T) {
 
 func sr(resource, amount string, left float64) game.SiteResource {
 	return game.SiteResource{Resource: resource, Amount: amount, Left: left}
+}
+
+// TestSalvageStartsAreFoundInTheArchive uses the real CORJORYX-1 and salvage.discovered responses from 2026-12-29:
+// SAL-2's discovery is in the stream, SAL-1's is older, behind the "archive:" next_cursor. The archive page is
+// assumed to hold SAL-1's discovery in the same shape as SAL-2's (its amounts are made up).
+func TestSalvageStartsAreFoundInTheArchive(t *testing.T) {
+	planet, err := os.ReadFile("testdata/corjoryx-1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := os.ReadFile("testdata/salvage-discovered.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := `{"events": [{"event": "salvage.discovered", "location": "CORJORYX-1", "payload": {"designation": "CORJORYX-1-SAL-1",
+		"name": "Ejected Instrument Package", "resources": {"rares": 45, "silicates": 120, "volatiles": 80}, "salvage_type": "instrument_package"}}],
+		"next_cursor": null, "previous_cursor": null}`
+	calls := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.URL.Path + " " + r.URL.Query().Get("cursor")
+		calls[key]++
+		switch {
+		case r.URL.Path == "/v1/locations/CORJORYX-1":
+			_, _ = w.Write(planet)
+		case r.URL.Query().Get("event") != "salvage.discovered":
+			t.Errorf("salvage reads must keep the event filter: %s", r.URL)
+		case r.URL.Query().Get("cursor") == "archive:228313838":
+			_, _ = w.Write([]byte(archive))
+		default:
+			_, _ = w.Write(stream)
+		}
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	f := New(&replicant.Client{BaseURL: srv.URL, HTTP: srv.Client()}, "tok", localstate.NewCache(t.TempDir(), clock), clock)
+	l, err := f.Location(context.Background(), "CORJORYX-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []game.Site{
+		{Code: "CORJORYX-1-SAL-1", Kind: "Ejected Instrument Package", Resources: []game.SiteResource{sr("silicates", "120/120", 1), sr("volatiles", "80/80", 1), sr("rares", "0/45", 0)}},
+		{Code: "CORJORYX-1-SAL-2", Kind: "Crashed Vessel", Resources: []game.SiteResource{sr("structural", "250/250", 1), sr("conductive", "167/167", 1), sr("carbon", "83/83", 1)}},
+	}
+	for i, w := range want {
+		if g := l.Sites[i]; g.Code != w.Code || g.Kind != w.Kind || !slices.Equal(g.Resources, w.Resources) {
+			t.Fatalf("site %d = %+v\nwant %+v", i, g, w)
+		}
+	}
+	_, _ = f.Location(context.Background(), "CORJORYX-1")
+	if calls["/v1/events archive:228313838"] != 1 {
+		t.Fatalf("the archive page should be read once and then cached, calls = %v", calls)
+	}
 }

@@ -259,6 +259,7 @@ type eventsResp struct {
 		Payload    map[string]any `json:"payload"`
 		CreatedAt  string         `json:"created_at"`
 	} `json:"events"`
+	NextCursor string `json:"next_cursor"`
 }
 
 type starsResp struct {

@@ -54,10 +54,37 @@ func (f *Feed) Location(ctx context.Context, code string) (game.Location, error)
 	}
 	loc := locationFrom(code, r)
 	if slices.ContainsFunc(loc.Sites, inPercent) {
-		ev, _ := fetch[eventsResp](ctx, f, "events/salvage", "/v1/events", url.Values{"event": {"salvage.discovered"}, "limit": {"100"}}, ttlSystem)
-		loc.Sites = withAmounts(loc.Sites, discovered(ev))
+		loc.Sites = withAmounts(loc.Sites, f.salvageStarts(ctx, loc.Sites))
 	}
 	return loc, err
+}
+
+// ttlArchive caches archived event pages, which never change.
+var ttlArchive = 24 * time.Hour
+
+// salvageStarts reads the starting amounts of salvage sites from salvage.discovered events: the recent stream
+// first, then up to three archive pages while a site reported in percent is still missing.
+func (f *Feed) salvageStarts(ctx context.Context, sites []game.Site) map[string]map[string]float64 {
+	q := url.Values{"event": {"salvage.discovered"}, "limit": {"100"}}
+	ev, _ := fetch[eventsResp](ctx, f, "events/salvage", "/v1/events", q, ttlSystem)
+	start := discovered(ev)
+	missing := func() bool {
+		return slices.ContainsFunc(sites, func(s game.Site) bool { _, ok := start[s.Code]; return !ok && inPercent(s) })
+	}
+	for range 3 {
+		id, ok := strings.CutPrefix(ev.NextCursor, "archive:")
+		if !ok || !missing() {
+			break
+		}
+		q.Set("cursor", ev.NextCursor)
+		ev, _ = fetch[eventsResp](ctx, f, "events/salvage-archive/"+id, "/v1/events", q, ttlArchive)
+		for code, res := range discovered(ev) {
+			if _, seen := start[code]; !seen {
+				start[code] = res
+			}
+		}
+	}
+	return start
 }
 
 // availability places the API's availability words on a 0..1 scale, like the belt scarcity gauge.
@@ -231,6 +258,9 @@ func (f *Feed) LocationEvents(ctx context.Context, code string) ([]game.Mission,
 // remaining (scan.completed), or resources_remaining_pct (asteroid docs).
 func siteFrom(s map[string]any) game.Site {
 	site := game.Site{Code: cmp.Or(str(s, "designation"), str(s, "site"), str(s, "name")), Kind: strings.ReplaceAll(str(s, "salvage_type"), "_", " ")}
+	if str(s, "site_type") == "salvage" {
+		site.Kind = cmp.Or(str(s, "name"), site.Kind)
+	}
 	res, _ := s["resources"].(map[string]any)
 	for _, k := range resourceOrder(res) {
 		r := game.SiteResource{Resource: k, Left: game.Unknown}

@@ -1,0 +1,29 @@
+{
+  "events": [
+    {
+      "category": "salvage",
+      "created_at": "2026-12-29T09:59:20+00:00",
+      "device_code": "46720931",
+      "device_type": "survey_drone",
+      "event": "salvage.discovered",
+      "id": "1798538360014-0",
+      "location": "CORJORYX-1",
+      "payload": {
+        "designation": "CORJORYX-1-SAL-2",
+        "location": "CORJORYX-1",
+        "name": "Crashed Vessel",
+        "resources": {
+          "carbon": 83,
+          "conductive": 167,
+          "structural": 250
+        },
+        "salvage_type": "crashed_vessel"
+      },
+      "replicant_code": "46B758F7",
+      "star": "CORJORYX",
+      "version": 1
+    }
+  ],
+  "next_cursor": "archive:228313838",
+  "previous_cursor": null
+}
