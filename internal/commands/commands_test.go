@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 12 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 30 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -178,5 +179,69 @@ func TestRepairNamesTheDevice(t *testing.T) {
 	r, err := c.Build("B448D4AC", map[string]string{"target": "A473F411"})
 	if err != nil || r.Path != "/v1/devices/B448D4AC" || r.Body["command"] != "repair" || r.Body["target"] != "A473F411" {
 		t.Fatalf("repair = %v, %v", r, err)
+	}
+}
+
+func directive(name string) Command {
+	i := slices.IndexFunc(Catalogue, func(c Command) bool { return c.Directive == name })
+	return Catalogue[i]
+}
+
+func TestDirectivesBuildTheDocumentedBodies(t *testing.T) {
+	cases := []struct {
+		directive string
+		args      map[string]string
+		want      string
+	}{
+		{"delivery", map[string]string{"collect": "SOL-BELT-1", "deliver": "SOL-3-L4", "requirement": "50 carbon, 100 silicates"},
+			`map[command:set_directive configuration:map[requirement:map[carbon:50 silicates:100] route:map[collect:SOL-BELT-1 deliver:SOL-3-L4]] directive:delivery]`},
+		{"shuttle", map[string]string{"collect": "SOL-BELT-1", "deliver": "SOL-3-L4", "priority": "carbon, rares"},
+			`map[command:set_directive configuration:map[collect:SOL-BELT-1 deliver:SOL-3-L4 priority:[carbon rares]] directive:shuttle]`},
+		{"consolidate", map[string]string{"deliver": "SOL-3-L4"},
+			`map[command:set_directive configuration:map[deliver:SOL-3-L4 priority:[]] directive:consolidate]`},
+		{"gather_resources", map[string]string{"amounts": "10 carbon, 60 structural"},
+			`map[command:set_directive configuration:map[carbon:10 structural:60] directive:gather_resources]`},
+		{"gather_evenly", nil, `map[command:set_directive directive:gather_evenly]`},
+		{"maintain_ratios", map[string]string{"ratios": "0.5 structural, 0.25 conductive"},
+			`map[command:set_directive configuration:map[conductive:0.25 structural:0.5] directive:maintain_ratios]`},
+		{"gather_salvage", map[string]string{"location": "SOL-3-L4", "recall": "yes"},
+			`map[command:set_directive configuration:map[location:SOL-3-L4 recall:true] directive:gather_salvage]`},
+		{"survey_system", map[string]string{"planets": "all", "moons": "none", "recall": "yes"},
+			`map[command:set_directive configuration:map[moons:none planets:all recall:true] directive:survey_system]`},
+		{"belt_search", nil, `map[command:set_directive directive:belt_search]`},
+	}
+	for _, c := range cases {
+		r, err := directive(c.directive).Build("MC91FF22", c.args)
+		if got := fmt.Sprint(r.Body); err != nil || got != c.want || r.Path != "/v1/devices/MC91FF22" {
+			t.Errorf("%s: %v\n got  %s\n want %s", c.directive, err, got, c.want)
+		}
+	}
+	if _, err := directive("maintain_ratios").Build("X", map[string]string{"ratios": "lots structural"}); err == nil {
+		t.Error("bad ratios should be rejected")
+	}
+}
+
+func TestAdoptSendsTheDeviceList(t *testing.T) {
+	r, err := getIn(Device, "adopt").Build("SC74F210", map[string]string{"devices": "a1b2c3d4, E5F60718"})
+	if err != nil || fmt.Sprint(r.Body) != "map[command:adopt devices:[A1B2C3D4 E5F60718]]" {
+		t.Fatalf("adopt = %v %v", r.Body, err)
+	}
+	for _, n := range []string{"launch", "withdraw", "assemble", "clear_directive", "activate", "release"} {
+		if !slices.ContainsFunc(Catalogue, func(c Command) bool { return c.Name == n && c.Scope == Device }) {
+			t.Errorf("missing AMI command %s", n)
+		}
+	}
+}
+
+func TestDirectivesMatchTheController(t *testing.T) {
+	var got []string
+	for _, c := range ForDevice("mining_controller", []string{"set_directive", "launch"}) {
+		got = append(got, c.Title())
+	}
+	if !slices.Contains(got, "directive gather_evenly") || slices.Contains(got, "directive delivery") || !slices.Contains(got, "launch") {
+		t.Fatalf("a mining controller should get mining directives only, got %v", got)
+	}
+	if len(ForDevice("transport_controller", []string{"launch"})) != 1 {
+		t.Fatal("no set_directive in available_commands means no directives")
 	}
 }

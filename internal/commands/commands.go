@@ -3,6 +3,8 @@
 package commands
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -33,11 +35,15 @@ func (t Tier) String() string { return [...]string{"safe", "costly", "irreversib
 type ArgKind int
 
 const (
-	Text         ArgKind = iota // free text, such as a location code
-	Resource                    // one of Resources
-	ResourceList                // amounts such as "250 conductive, 100 silicates"
-	Site                        // a site designation; the TUI offers the known sites at the device's location
-	DeviceCode                  // another device; the TUI offers your devices in the same system
+	Text          ArgKind = iota // free text, such as a location code
+	Resource                     // one of Resources
+	ResourceList                 // amounts such as "250 conductive, 100 silicates"
+	Site                         // a site designation; the TUI offers the known sites at the device's location
+	DeviceCode                   // another device; the TUI offers your devices in the same system
+	DeviceList                   // device codes such as "A1B2C3D4, E5F60718"
+	ResourceNames                // resources in priority order, such as "carbon, rares"
+	Ratios                       // shares such as "0.5 structural, 0.25 conductive"
+	Bool                         // yes or no
 )
 
 type Arg struct {
@@ -45,6 +51,8 @@ type Arg struct {
 	Kind     ArgKind
 	Required bool
 	Hint     string
+	Key      string   // dotted body path such as "configuration.route.collect"; blank means Name
+	Choices  []string // fixed values the TUI cycles through
 }
 
 type Command struct {
@@ -55,6 +63,28 @@ type Command struct {
 	Args    []Arg
 	// Preview marks commands the API can dry-run; the preview request adds "dry_run": true.
 	Preview bool
+	// Directive makes this a set_directive variant, offered on controllers whose type names Controller.
+	Directive  string
+	Controller string
+}
+
+// Title is how the command is listed: the name, or "directive <name>" for set_directive variants.
+func (c Command) Title() string {
+	if c.Directive != "" {
+		return "directive " + c.Directive
+	}
+	return c.Name
+}
+
+func cfg(k string) string { return "configuration." + k }
+
+var (
+	recallArg   = Arg{Name: "recall", Kind: Bool, Key: cfg("recall"), Choices: []string{"yes", "no"}}
+	priorityArg = Arg{Name: "priority", Kind: ResourceNames, Key: cfg("priority"), Hint: "carbon, rares · blank: none"}
+)
+
+func setDirective(controller, directive, summary string, args ...Arg) Command {
+	return Command{Name: "set_directive", Summary: summary, Scope: Device, Tier: Safe, Directive: directive, Controller: controller, Args: args}
 }
 
 // Resources is the resource_type enum from the OpenAPI spec.
@@ -87,6 +117,41 @@ var Catalogue = []Command{
 	{Name: "repair", Summary: "Repair one of your devices (only while no directive runs)", Scope: Device, Tier: Safe,
 		Args: []Arg{{Name: "target", Kind: DeviceCode, Required: true, Hint: "device code, such as A473F411"}}},
 
+	{Name: "adopt", Summary: "Bring devices into this controller's fleet", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "devices", Kind: DeviceList, Required: true, Hint: "A1B2C3D4, E5F60718"}}},
+	{Name: "release", Summary: "Hand devices back to direct control", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "devices", Kind: DeviceList, Required: true, Hint: "A1B2C3D4, E5F60718"}}},
+	{Name: "launch", Summary: "Deploy the fleet and start the directive", Scope: Device, Tier: Safe},
+	{Name: "withdraw", Summary: "Recall the fleet and pause; in-flight work stops", Scope: Device, Tier: Safe},
+	{Name: "assemble", Summary: "Bring the fleet to the controller, directive kept", Scope: Device, Tier: Safe},
+	{Name: "activate", Summary: "Resume a paused directive", Scope: Device, Tier: Safe},
+	{Name: "clear_directive", Summary: "Drop the current directive", Scope: Device, Tier: Safe},
+
+	setDirective("transport", "delivery", "Move exact amounts from one place to another, then stop",
+		Arg{Name: "collect", Required: true, Key: cfg("route.collect"), Hint: "SOL-BELT-1"},
+		Arg{Name: "deliver", Required: true, Key: cfg("route.deliver"), Hint: "SOL-3-L4"},
+		Arg{Name: "requirement", Kind: ResourceList, Required: true, Key: cfg("requirement"), Hint: "250 conductive, 100 silicates"}),
+	setDirective("transport", "shuttle", "Keep moving everything between two places in this system",
+		Arg{Name: "collect", Required: true, Key: cfg("collect"), Hint: "SOL-BELT-1"},
+		Arg{Name: "deliver", Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
+	setDirective("transport", "ferry", "Shuttle between systems linked by FTL",
+		Arg{Name: "collect", Required: true, Key: cfg("collect"), Hint: "TARAZEDAR-BELT-1"},
+		Arg{Name: "deliver", Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
+	setDirective("transport", "consolidate", "Sweep resources from the whole system to one place",
+		Arg{Name: "deliver", Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
+	setDirective("mining", "gather_resources", "Mine exact amounts, then stop (drones at one location)",
+		Arg{Name: "amounts", Kind: ResourceList, Required: true, Key: "configuration", Hint: "60 structural, 30 conductive"}),
+	setDirective("mining", "gather_evenly", "Spread the drones evenly over the resources"),
+	setDirective("mining", "maintain_ratios", "Keep stockpiles in proportion",
+		Arg{Name: "ratios", Kind: Ratios, Required: true, Key: "configuration", Hint: "0.5 structural, 0.25 conductive"}),
+	setDirective("mining", "deplete_smallest", "Mine the scarcest resource first"),
+	setDirective("mining", "gather_salvage", "Send every drone to a salvage location until it is empty",
+		Arg{Name: "location", Required: true, Key: cfg("location"), Hint: "CORJORYX-1"}, recallArg),
+	setDirective("survey", "survey_system", "Scan the planets and moons of this system",
+		Arg{Name: "planets", Key: cfg("planets"), Choices: []string{"all", "none"}},
+		Arg{Name: "moons", Key: cfg("moons"), Choices: []string{"all", "none"}}, recallArg),
+	setDirective("survey", "belt_search", "Keep hunting the belt for new sites"),
+
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
 }
@@ -101,6 +166,18 @@ func For(scope Scope, available []string) []Command {
 		}
 	}
 	return out
+}
+
+// controllers are the controller kinds that have directives.
+var controllers = []string{"transport", "mining", "survey"}
+
+// ForDevice is For on one device, keeping only the directives its controller type runs. A type that names no
+// known controller gets every directive, and the server stays the judge.
+func ForDevice(deviceType string, available []string) []Command {
+	known := slices.ContainsFunc(controllers, func(k string) bool { return strings.Contains(deviceType, k) })
+	return slices.DeleteFunc(For(Device, available), func(c Command) bool {
+		return c.Directive != "" && known && !strings.Contains(deviceType, c.Controller)
+	})
 }
 
 // Request is one HTTP call, ready for the API client.
@@ -121,7 +198,8 @@ func (r Request) String() string {
 	slices.Sort(keys)
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = fmt.Sprintf("%q: %#v", k, r.Body[k])
+		v, _ := json.Marshal(r.Body[k])
+		parts[i] = fmt.Sprintf("%q: %s", k, v)
 	}
 	return r.Method + " " + r.Path + " {" + strings.Join(parts, ", ") + "}"
 }
@@ -134,19 +212,22 @@ func (c Command) Build(target string, args map[string]string) (Request, error) {
 		switch {
 		case v == "" && a.Required:
 			return Request{}, fmt.Errorf("%s is required", a.Name)
+		case v == "" && a.Kind == ResourceNames:
+			put(body, cmp.Or(a.Key, a.Name), []string{}) // the docs send an empty priority list
+			continue
 		case v == "":
 			continue
 		case a.Kind == Resource && !slices.Contains(Resources, v):
 			return Request{}, fmt.Errorf("unknown resource %q", v)
-		case a.Kind == ResourceList:
-			amounts, err := ParseResources(v)
-			if err != nil {
-				return Request{}, err
-			}
-			body[a.Name] = amounts
-			continue
 		}
-		body[a.Name] = v
+		val, err := a.value(v)
+		if err != nil {
+			return Request{}, err
+		}
+		put(body, cmp.Or(a.Key, a.Name), val)
+	}
+	if c.Directive != "" {
+		body["directive"] = c.Directive
 	}
 	if c.Scope == Event {
 		loc, designation, ok := strings.Cut(target, "/")
@@ -161,6 +242,71 @@ func (c Command) Build(target string, args map[string]string) (Request, error) {
 		return Request{Method: http.MethodPost, Path: "/v1/devices/" + code, Body: body}, nil
 	}
 	return Request{Method: http.MethodPost, Path: "/v1/replicants/" + code + "/" + c.Name, Body: body}, nil
+}
+
+// value turns the typed text into what the API expects for the arg's kind.
+func (a Arg) value(v string) (any, error) {
+	switch a.Kind {
+	case ResourceList:
+		return ParseResources(v)
+	case Ratios:
+		return parseRatios(v)
+	case Bool:
+		return v == "yes", nil
+	case DeviceList:
+		return strings.Fields(strings.ToUpper(strings.ReplaceAll(v, ",", " "))), nil
+	case ResourceNames:
+		names := strings.Fields(strings.ReplaceAll(v, ",", " "))
+		for _, n := range names {
+			if !slices.Contains(Resources, n) {
+				return nil, fmt.Errorf("unknown resource %q", n)
+			}
+		}
+		return names, nil
+	}
+	return v, nil
+}
+
+// put sets a dotted key such as "configuration.route.collect", creating the maps on the way.
+func put(body map[string]any, key string, v any) {
+	head, rest, nested := strings.Cut(key, ".")
+	if !nested {
+		body[head] = v
+		return
+	}
+	m, ok := body[head].(map[string]any)
+	if !ok {
+		m = map[string]any{}
+		body[head] = m
+	}
+	put(m, rest, v)
+}
+
+func parseRatios(s string) (map[string]float64, error) {
+	out := map[string]float64{}
+	for part := range strings.SplitSeq(s, ",") {
+		f := strings.Fields(strings.ReplaceAll(part, ":", " "))
+		if len(f) == 0 {
+			continue
+		}
+		if len(f) == 2 {
+			if _, err := strconv.ParseFloat(f[0], 64); err != nil {
+				f[0], f[1] = f[1], f[0]
+			}
+		}
+		n, err := 0.0, error(nil)
+		if len(f) == 2 {
+			n, err = strconv.ParseFloat(f[0], 64)
+		}
+		switch {
+		case len(f) != 2 || err != nil || n <= 0:
+			return nil, fmt.Errorf("write ratios like \"0.5 structural\", got %q", strings.TrimSpace(part))
+		case !slices.Contains(Resources, f[1]):
+			return nil, fmt.Errorf("unknown resource %q", f[1])
+		}
+		out[f[1]] = n
+	}
+	return out, nil
 }
 
 // BuildPreview is the dry-run form of the request; false when the command has none.

@@ -1984,3 +1984,60 @@ func TestDepositDoesNotStartWithTheStock(t *testing.T) {
 func sr(resource, amount string, left float64) game.SiteResource {
 	return game.SiteResource{Resource: resource, Amount: amount, Left: left}
 }
+
+// controllerModel adds a mining controller to the first replicant and opens its command menu on FLEET.
+func controllerModel(t *testing.T) *Model {
+	m, _ := commandModel(t)
+	r := &m.snap.Replicants[0]
+	r.Devices = append(r.Devices, game.Device{Code: "MC91FF22", Type: "mining_controller", Location: r.Location,
+		Commands: []string{"adopt", "release", "launch", "withdraw", "set_directive", "clear_directive"}})
+	send(m, "2", "enter")
+	m.devSel = len(r.Devices) - 1
+	send(m, "a")
+	return m
+}
+
+func TestControllerMenuOffersItsDirectivesAndPrefillsAdopt(t *testing.T) {
+	m := controllerModel(t)
+	var titles []string
+	for _, e := range m.cmdp.entries {
+		titles = append(titles, e.cmd.Title())
+	}
+	if !slices.Contains(titles, "directive gather_evenly") || slices.Contains(titles, "directive delivery") || !slices.Contains(titles, "launch") {
+		t.Fatalf("a mining controller should list mining directives only, got %v", titles)
+	}
+	if !strings.Contains(screen(m), "directive gather_salvage") {
+		t.Fatal("directives should be listed by name")
+	}
+	i := slices.IndexFunc(m.cmdp.entries, func(e cmdEntry) bool { return e.cmd.Name == "adopt" })
+	want := []string{}
+	for _, d := range m.snap.Replicants[0].Devices {
+		if strings.Contains(d.Type, "mining_drone") && m.snap.Replicants[0].Star != "" {
+			want = append(want, d.Code)
+		}
+	}
+	got := strings.Split(m.cmdp.entries[i].prefill["devices"], ", ")
+	slices.Sort(got)
+	slices.Sort(want)
+	if len(want) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("adopt should be prefilled with the mining drones nearby, got %v want %v", got, want)
+	}
+}
+
+func TestSetDirectiveFromTheMenu(t *testing.T) {
+	m := controllerModel(t)
+	for _, r := range "gather_salvage" {
+		send(m, string(r))
+	}
+	send(m, "enter")
+	m.cmdp.inputs[0].SetValue("CORJORYX-1")
+	send(m, "down", "right", "enter")
+	if !strings.Contains(screen(m), `"directive": "gather_salvage"`) {
+		t.Fatalf("review should show the directive:\n%s", screen(m))
+	}
+	send(m, "y")
+	p := stub(m).posts
+	if len(p) != 1 || p[0].path != "/v1/devices/MC91FF22" || fmt.Sprint(p[0].body) != "map[command:set_directive configuration:map[location:CORJORYX-1 recall:false] directive:gather_salvage]" {
+		t.Fatalf("posts = %+v", p)
+	}
+}

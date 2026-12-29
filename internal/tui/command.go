@@ -99,7 +99,7 @@ func (p *cmdPopup) sameTarget(cmds []commands.Command) []cmdEntry {
 func (p *cmdPopup) visible() []cmdEntry {
 	var out []cmdEntry
 	for _, e := range p.entries {
-		if strings.Contains(e.cmd.Name, p.filter) || strings.Contains(strings.ToLower(e.label), p.filter) {
+		if strings.Contains(e.cmd.Title(), p.filter) || strings.Contains(strings.ToLower(e.label), p.filter) {
 			out = append(out, e)
 		}
 	}
@@ -153,9 +153,16 @@ func (m *Model) openCommands() {
 		}
 		p.scope, p.target, p.label, p.location = commands.Device, d.Code, d.Type+" "+d.Code, d.Location
 		p.units, p.unitLabels = repairTargets(m.snap, r.Star, d.Code)
-		cmds = commands.For(commands.Device, d.Commands)
+		cmds = commands.ForDevice(d.Type, d.Commands)
 	}
 	p.entries = p.sameTarget(cmds)
+	if d, ok := m.selectedDevice(); ok && m.fleetDev {
+		for i, e := range p.entries {
+			if codes := adoptable(m.snap, r.Star, d); e.cmd.Name == "adopt" && len(codes) > 0 {
+				p.entries[i].prefill = map[string]string{"devices": strings.Join(codes, ", ")}
+			}
+		}
+	}
 	m.cmdp = p
 }
 
@@ -197,8 +204,37 @@ func (p *cmdPopup) options(i int) []string {
 		return append([]string{""}, p.sites...)
 	case k == commands.DeviceCode && len(p.units) > 0:
 		return p.units
+	case len(p.cmd.Args[i].Choices) > 0:
+		return p.cmd.Args[i].Choices
 	}
 	return nil
+}
+
+// adoptable lists the devices in star a controller would work with, idle ones first: mining drones for a
+// mining controller, transports for a transport controller, survey drones for a survey controller.
+func adoptable(snap game.Snapshot, star string, ctl game.Device) []string {
+	kind, ok := strings.CutSuffix(ctl.Type, "_controller")
+	workers := map[string][]string{"mining": {"mining"}, "transport": {"transport", "hauler", "freighter"}, "survey": {"survey"}}[kind]
+	if !ok || workers == nil {
+		return nil
+	}
+	var idle, busy []string
+	for _, r := range snap.Replicants {
+		if r.Star != star {
+			continue
+		}
+		for _, d := range r.Devices {
+			if !slices.ContainsFunc(workers, func(w string) bool { return strings.Contains(d.Type, w) }) || strings.Contains(d.Type, "controller") {
+				continue
+			}
+			if d.Activity == game.Idle {
+				idle = append(idle, d.Code)
+			} else {
+				busy = append(busy, d.Code)
+			}
+		}
+	}
+	return append(idle, busy...)
 }
 
 // repairTargets lists the devices in star other than self, most damaged first (unknown condition last),
@@ -527,7 +563,7 @@ func (m *Model) commandResult(msg tea.Msg) {
 			}
 			inv.Invalidate(keys...)
 		}
-		m.flash(nil, fmt.Sprintf("%s sent to %s", p.cmd.Name, p.label))
+		m.flash(nil, fmt.Sprintf("%s sent to %s", p.cmd.Title(), p.label))
 	}
 }
 
@@ -570,13 +606,13 @@ func (m *Model) commandOverlay(h int) string {
 		}
 		nameW := 0
 		for _, e := range vis {
-			nameW = max(nameW, len(e.cmd.Name))
+			nameW = max(nameW, len(e.cmd.Title()))
 		}
 		for i, e := range vis {
 			c := e.cmd
-			row := fmt.Sprintf("%-14s %s %s", c.Name, tierStyle(c.Tier).Render(fmt.Sprintf("%-8s", c.Tier)), sMuted.Render(c.Summary))
+			row := fmt.Sprintf("%-*s %s %s", max(nameW, 14), c.Title(), tierStyle(c.Tier).Render(fmt.Sprintf("%-8s", c.Tier)), sMuted.Render(c.Summary))
 			if p.heading != "" {
-				row = fmt.Sprintf("%-*s %s %s", nameW, c.Name, sText.Render(fmt.Sprintf("%-30s", e.label)), sMuted.Render(e.note))
+				row = fmt.Sprintf("%-*s %s %s", nameW, c.Title(), sText.Render(fmt.Sprintf("%-30s", e.label)), sMuted.Render(e.note))
 			}
 			if i == clamp(p.pick, len(vis)) {
 				row = sSel.Render("▸ ") + row
@@ -592,7 +628,7 @@ func (m *Model) commandOverlay(h int) string {
 		}
 		hints = "type to filter · ↑/↓ choose · enter select · esc close"
 	case stageForm:
-		lines = append(lines, sBold.Render(p.cmd.Name)+"  "+sMuted.Render(p.cmd.Summary), "")
+		lines = append(lines, sBold.Render(p.cmd.Title())+"  "+sMuted.Render(p.cmd.Summary), "")
 		hints = "tab next field · ←/→ choose · enter continue · esc close"
 		for i, a := range p.cmd.Args {
 			label := sMuted.Render(fmt.Sprintf("%-16s", a.Name))
@@ -617,7 +653,7 @@ func (m *Model) commandOverlay(h int) string {
 	case stageReview:
 		req, _ := p.cmd.Build(p.target, p.args())
 		lines = append(lines,
-			sBold.Render(p.cmd.Name)+"  "+tierStyle(p.cmd.Tier).Render(p.cmd.Tier.String()),
+			sBold.Render(p.cmd.Title())+"  "+tierStyle(p.cmd.Tier).Render(p.cmd.Tier.String()),
 			"",
 			sMuted.Render("Request"),
 			sText.Render(ansi.Wrap(req.String(), textW, " ,")),
@@ -639,7 +675,7 @@ func (m *Model) commandOverlay(h int) string {
 	case stageDone:
 		hints = "enter or esc close"
 		if p.err == "" {
-			lines = append(lines, sGood.Render("✔ "+p.cmd.Name+" sent"))
+			lines = append(lines, sGood.Render("✔ "+p.cmd.Title()+" sent"))
 			if p.cmd.Name == "scan" {
 				lines = append(lines, "", sPrimary.Render("v")+sMuted.Render(" view the system map"))
 				hints = "v view system · enter or esc close"

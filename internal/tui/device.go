@@ -157,7 +157,7 @@ func (m *Model) deviceDetails(d game.Device, textW int) []string {
 	lines = append(lines, listRows("features", d.Features, plain, textW)...)
 	if d.Commands != nil {
 		sendable := map[string]bool{}
-		for _, c := range commands.For(commands.Device, d.Commands) {
+		for _, c := range commands.ForDevice(d.Type, d.Commands) {
 			sendable[c.Name] = true
 		}
 		lines = append(lines, listRows("commands", d.Commands, func(c string) string {
