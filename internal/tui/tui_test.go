@@ -101,10 +101,10 @@ func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error)
 
 // drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
 func drain(m *Model, cmd tea.Cmd) {
-	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && m.sysv.loading)) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && m.sysv.loading) || (m.devp != nil && m.devp.loading)) {
 		msg := cmd()
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg, deviceLogsMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -856,6 +856,10 @@ type invalidatingFeed struct {
 
 func (f *invalidatingFeed) Invalidate(keys ...string) { f.keys = append(f.keys, keys...) }
 
+func (f *invalidatingFeed) DeviceLogs(ctx context.Context, code string) ([]game.Event, error) {
+	return f.Feed.(DeviceLogSource).DeviceLogs(ctx, code)
+}
+
 func (f *invalidatingFeed) System(ctx context.Context, star string) (game.System, error) {
 	return f.Feed.(SystemSource).System(ctx, star)
 }
@@ -1118,5 +1122,73 @@ func TestOrreryOrdersBodiesOutwards(t *testing.T) {
 	p, b, k, o := strings.Index(orbit, "●"), strings.Index(orbit, "⁘"), strings.Index(orbit, "┊"), strings.Index(orbit, "⋯")
 	if !(0 < p && p < b && b < k && k < o) {
 		t.Fatalf("expected planet < belt < kuiper < oort on the line, got %d %d %d %d:\n%s", p, b, k, o, orbit)
+	}
+}
+
+func TestDevicePopupDetailsAndLogs(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "2", "enter", "j", "enter")
+	if m.devp == nil || m.devp.code != "A1B2C3D4" || m.devp.loaded {
+		t.Fatal("enter on a device should open its details, without fetching logs yet")
+	}
+	out := screen(m)
+	for _, want := range []string{"DEVICE · A1B2C3D4", "DETAILS", "mining (carbon)", "operational capacity", "cruise · mine · stow", "128 mined"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("details missing %q", want)
+		}
+	}
+	send(m, "tab")
+	if !m.devp.loaded || len(m.devp.logs) == 0 || !strings.Contains(screen(m), "Mining cycle complete") {
+		t.Fatal("tab should load and show the logs")
+	}
+	send(m, "j", "enter")
+	if m.msg == nil || m.msg.ev.Name != "device_cruise_arrived" || !strings.Contains(screen(m), "TRANSMISSION") {
+		t.Fatal("enter on a log line should open it in full")
+	}
+	send(m, "esc")
+	if m.msg != nil || m.devp == nil {
+		t.Fatal("esc should return from the log entry to the device")
+	}
+	send(m, "esc")
+	if m.devp != nil || !m.fleetDev {
+		t.Fatal("esc should close the device and stay on the device list")
+	}
+}
+
+func TestDetailsFollowTheLiveSnapshot(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "2", "enter", "j", "enter")
+	m.snap.Replicants[0].Devices[1].Status = "recalling"
+	if !strings.Contains(screen(m), "recalling") {
+		t.Fatal("details should reflect the latest snapshot")
+	}
+	m.snap.Replicants[0].Devices = m.snap.Replicants[0].Devices[:1]
+	if !strings.Contains(screen(m), "no longer in your fleet") {
+		t.Fatal("a vanished device should say so")
+	}
+}
+
+func TestDevicePopupOpensCommands(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "enter", "j", "enter", "a")
+	if m.devp != nil || m.cmdp == nil || m.cmdp.target != "A1B2C3D4" {
+		t.Fatal("a in the device popup should open that device's commands")
+	}
+}
+
+func TestLogsWithoutSource(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.feed = struct{ Feed }{m.feed}
+	send(m, "2", "enter", "enter", "tab")
+	if !strings.Contains(screen(m), "not available from this data source") {
+		t.Fatal("a feed without logs should say so")
+	}
+}
+
+func TestLogRefreshInvalidatesCache(t *testing.T) {
+	m, feed := commandModel(t)
+	send(m, "2", "enter", "enter", "tab", "r")
+	if !slices.Contains(feed.keys, "logs/F54FA154") {
+		t.Fatalf("r should drop the cached log, keys = %v", feed.keys)
 	}
 }

@@ -23,7 +23,7 @@ var fixtures = map[string]string{
 	"/v1/replicants/57F0F6C8": `{"replicant_code":"57F0F6C8","name":"bob-1","location":"SOL-OORT","hosted_device_code":"F54FA154",
 		"travel":{"destination":"SOL-BELT-1","departed_at":"2026-12-28T12:00:00+00:00","arrives_at":"2026-12-28T12:01:00+00:00"}}`,
 	"/v1/devices": `{"devices":[
-		{"device_code":"F54FA154","device_type":"heaven_vessel","replicant_code":"57F0F6C8","location":"SOL-OORT","operational_capacity":80},
+		{"device_code":"F54FA154","device_type":"heaven_vessel","replicant_code":"57F0F6C8","location":"SOL-OORT","operational_capacity":80,"status":"travelling","features":["cruise","surge","stow"],"stow_used":2,"stow_capacity":6,"travel":{"destination":"SOL-BELT-1","departed_at":"2026-12-28T12:00:00+00:00","arrives_at":"2026-12-28T12:01:00+00:00"}},
 		{"device_code":"A1B2C3D4","device_type":"mining_drone","replicant_code":"57F0F6C8","location":"SOL-BELT-1","mining":{"resource_type":"carbon"},"available_commands":["retarget","deactivate"]}]}`,
 	"/v1/inventory": `{"locations":[{"location":"SOL-BELT-1","items":[{"resource_type":"carbon","quantity":25},{"resource_type":"structural","quantity":100}]},
 		{"location":"SOL-4","items":[{"resource_type":"carbon","quantity":5}]}]}`,
@@ -90,6 +90,12 @@ func TestMapsAPIIntoSnapshot(t *testing.T) {
 	}
 	if len(r.Devices) != 2 || !r.Devices[0].Host || r.Devices[0].Code != "F54FA154" || r.Devices[1].Activity != game.Mining || r.Devices[1].Resource != "carbon" {
 		t.Fatalf("the host vessel should come first, then the drones: %+v", r.Devices)
+	}
+	if h := r.Devices[0]; h.Status != "travelling" || h.Capacity != 0.8 || h.StowCap != 6 || h.Task == nil || len(h.Features) != 3 {
+		t.Fatalf("device details should map through: %+v", h)
+	}
+	if r.Devices[1].Capacity != game.Unknown {
+		t.Fatal("a missing capacity should be Unknown")
 	}
 	if !slices.Equal(r.Devices[1].Commands, []string{"retarget", "deactivate"}) || r.Devices[0].Commands != nil {
 		t.Fatalf("available_commands should map through, nil when absent: %+v", r.Devices)

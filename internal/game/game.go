@@ -40,6 +40,19 @@ type Device struct {
 	Resource string
 	Host     bool     // the vessel hosting the replicant
 	Commands []string // the server's available_commands; nil when unknown
+
+	Status      string  // the API's own status text, such as "mining (carbon)"
+	Capacity    float64 // operational capacity 0..1, or Unknown; drops with wear
+	Features    []string
+	CargoUsed   int
+	CargoCap    int
+	StowUsed    int
+	StowCap     int
+	Mined       int
+	Directive   string // AMI directive status, for controllers
+	Tags        []string
+	Description string
+	Task        *Task
 }
 
 // Unknown marks a gauge the data source cannot fill, such as energy from the live API.

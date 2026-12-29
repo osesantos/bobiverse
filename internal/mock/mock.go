@@ -15,6 +15,7 @@ const maxEvents = 200
 var (
 	miningCmds = []string{"retarget", "deactivate", "stow", "recall"}
 	idleCmds   = []string{"start_mining", "stow", "recall", "travel"}
+	drone      = []string{"cruise", "mine", "stow"}
 )
 
 // Feed owns a simulated universe and advances it on every Snapshot call.
@@ -22,21 +23,26 @@ type Feed struct {
 	rng    *rand.Rand
 	snap   game.Snapshot
 	last   time.Time
+	born   time.Time // fixed at New; safe to read from any goroutine
 	nextID int64
 }
 
 // New seeds a deterministic universe starting at now.
 func New(seed uint64, now time.Time) *Feed {
-	f := &Feed{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b9)), last: now}
+	f := &Feed{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b9)), last: now, born: now}
 	f.snap = game.Snapshot{
 		Account: "bob",
 		Replicants: []game.Replicant{
 			{Code: "57F0F6C8", Name: "Bob-1", Star: "SOL", Location: "SOL-BELT-1", Activity: game.Mining, Hull: 0.92, Energy: 0.71,
 				Devices: []game.Device{
-					{Code: "F54FA154", Type: "heaven_vessel", Location: "SOL-BELT-1", Activity: game.Idle, Host: true, Commands: []string{"travel", "deactivate"}},
-					{Code: "A1B2C3D4", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "carbon", Commands: miningCmds},
-					{Code: "A473F411", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "structural", Commands: miningCmds},
-					{Code: "B0C1E5A2", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Idle, Commands: idleCmds},
+					{Code: "F54FA154", Type: "heaven_vessel", Location: "SOL-BELT-1", Activity: game.Idle, Host: true, Commands: []string{"travel", "deactivate"},
+						Status: "idle", Capacity: 0.92, Features: []string{"cruise", "surge", "stow", "print", "system_scan"}, StowUsed: 1, StowCap: 6, Description: "HEAVEN vessel hosting Bob-1"},
+					{Code: "A1B2C3D4", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "carbon", Commands: miningCmds,
+						Status: "mining (carbon)", Capacity: 0.67, Features: drone, Mined: 128, Tags: []string{"belt-crew"}},
+					{Code: "A473F411", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Mining, Resource: "structural", Commands: miningCmds,
+						Status: "mining (structural)", Capacity: 0.28, Features: drone, Mined: 311},
+					{Code: "B0C1E5A2", Type: "mining_drone", Location: "SOL-BELT-1", Activity: game.Idle, Commands: idleCmds,
+						Status: "idle", Capacity: 1, Features: drone},
 				}},
 			{Code: "C2AF4A82", Name: "Riker", Star: "EPSILON-ERIDANI", Location: "EPSILON-ERIDANI-OORT", Activity: game.Traveling, Hull: 0.64, Energy: 0.38,
 				Task: &game.Task{Label: "travel → EPSILON-ERIDANI-4", StartedAt: now.Add(-20 * time.Second), EndsAt: now.Add(70 * time.Second)}},

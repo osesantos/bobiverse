@@ -108,6 +108,7 @@ type Model struct {
 	msg            *messageView
 	cmdp           *cmdPopup
 	sysv           *systemView
+	devp           *devicePopup
 	fleetDev       bool
 	devSel         int
 	readIDs        []string
@@ -203,6 +204,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		m.snap = m.feed.Snapshot(m.now)
 		return m, tick()
+	case deviceLogsMsg:
+		m.logsLoaded(msg)
 	case systemLoadedMsg:
 		m.systemLoaded(msg)
 	case cmdPreviewMsg, cmdSentMsg:
@@ -239,6 +242,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.devp != nil {
+			return m, m.updateDevice(msg.String())
+		}
 		if m.editing {
 			return m, m.updateInput(msg)
 		}
@@ -267,6 +273,8 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 		case "enter":
 			if _, ok := m.selected(); ok && !m.fleetDev {
 				m.fleetDev, m.devSel = true, 0
+			} else if m.fleetDev {
+				m.openDevice()
 			}
 			return nil
 		case "esc":

@@ -190,13 +190,15 @@ type meResp struct {
 }
 
 type timed struct {
-	StartedAt   string `json:"started_at"`
-	DepartedAt  string `json:"departed_at"`
-	ArrivesAt   string `json:"arrives_at"`
-	CompletesAt string `json:"completes_at"`
-	Destination string `json:"destination"`
-	DeviceType  string `json:"device_type"`
-	Resource    string `json:"resource_type"`
+	Target        string `json:"target"`
+	QuantityMined int    `json:"quantity_mined"`
+	StartedAt     string `json:"started_at"`
+	DepartedAt    string `json:"departed_at"`
+	ArrivesAt     string `json:"arrives_at"`
+	CompletesAt   string `json:"completes_at"`
+	Destination   string `json:"destination"`
+	DeviceType    string `json:"device_type"`
+	Resource      string `json:"resource_type"`
 }
 
 type replicantResp struct {
@@ -222,6 +224,15 @@ type deviceResp struct {
 		Mining    *timed   `json:"mining"`
 		Printing  *timed   `json:"printing"`
 		Scan      *timed   `json:"scan"`
+		Status    string   `json:"status"`
+		Features  []string `json:"features"`
+		CargoUsed int      `json:"cargo_used"`
+		CargoCap  int      `json:"cargo_capacity"`
+		StowUsed  int      `json:"stow_used"`
+		StowCap   int      `json:"stow_capacity"`
+		Tags      []string `json:"tags"`
+		Directive string   `json:"ami_directive_status"`
+		Short     string   `json:"short_description"`
 	} `json:"devices"`
 }
 
@@ -287,16 +298,24 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 		if d.Capacity != nil {
 			capacity[d.Code] = normalise(*d.Capacity)
 		}
-		dev := game.Device{Code: d.Code, Type: d.Type, Location: d.Location, Activity: game.Idle, Commands: d.Commands}
+		dev := game.Device{Code: d.Code, Type: d.Type, Location: d.Location, Activity: game.Idle, Commands: d.Commands,
+			Status: d.Status, Capacity: game.Unknown, Features: d.Features, CargoUsed: d.CargoUsed, CargoCap: d.CargoCap,
+			StowUsed: d.StowUsed, StowCap: d.StowCap, Tags: d.Tags, Directive: d.Directive, Description: d.Short}
+		if d.Capacity != nil {
+			dev.Capacity = normalise(*d.Capacity)
+		}
 		switch {
 		case d.Mining != nil:
-			dev.Activity, dev.Resource = game.Mining, d.Mining.Resource
+			dev.Activity, dev.Resource, dev.Mined = game.Mining, d.Mining.Resource, d.Mining.QuantityMined
 		case d.Travel != nil:
 			dev.Activity = game.Traveling
+			dev.Task = task("travel → "+d.Travel.Destination, first(d.Travel.DepartedAt, d.Travel.StartedAt), d.Travel.ArrivesAt)
 		case d.Printing != nil:
 			dev.Activity = game.Printing
+			dev.Task = task("print "+d.Printing.DeviceType, d.Printing.StartedAt, d.Printing.CompletesAt)
 		case d.Scan != nil:
 			dev.Activity = game.Scanning
+			dev.Task = task("scan "+d.Scan.Target, d.Scan.StartedAt, d.Scan.CompletesAt)
 		}
 		byReplicant[d.Replicant] = append(byReplicant[d.Replicant], dev)
 	}

@@ -96,6 +96,9 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 | Device | `deploy`, `stow`, `recall`, `start_mining`, `retarget`, `deactivate`, offered only when the device's `available_commands` includes them |
 
 - 🧭 The host vessel is listed first among the devices (`⬢ host`).
+- 🔍 `enter` on a device opens it with two tabs, switched with `tab`:
+  - **DETAILS**: status, wear (operational capacity), task progress, mining totals, cargo and hold, features, available commands, tags. These come from the device list bobctl already fetches, so they cost no extra request and stay live.
+  - **LOGS**: the latest 20 entries from `GET /v1/devices/{code}/logs`, fetched only when the tab opens and cached for 15 s. `enter` reads an entry in full, `r` refreshes.
 - 🔎 Type to filter the menu. Resources are picked from the API's list; other values are typed.
 - 🛡️ Every command shows its exact request before sending. Costly commands preview first where the API supports `dry_run`. Irreversible commands (none yet) need the target code typed.
 - 🔂 Commands are sent once and never retried. Afterwards only the affected cache entries are refetched.

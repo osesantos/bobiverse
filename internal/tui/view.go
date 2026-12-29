@@ -114,14 +114,14 @@ func (m *Model) footer() string {
 		hints = [][2]string{{"y", "confirm delete"}, {"any", "cancel"}}
 	case m.msg != nil:
 		hints = [][2]string{{"j/k", "scroll"}, {"pgup/pgdn", "page"}, {"esc", "close"}}
-	case m.cmdp != nil:
+	case m.cmdp != nil, m.devp != nil:
 		hints = [][2]string{{"esc", "close"}}
 	case m.tab == tabStarmap && m.sysv != nil:
 		hints = [][2]string{{"←/→", "body"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-5", "station"}}
 	case m.tab == tabStarmap:
 		hints = append(hints, [2]string{"enter", "open system"})
 	case m.tab == tabFleet && m.fleetDev:
-		hints = [][2]string{{"j/k", "device"}, {"a", "device commands"}, {"esc", "back to replicants"}}
+		hints = [][2]string{{"j/k", "device"}, {"enter", "details & logs"}, {"a", "device commands"}, {"esc", "back to replicants"}}
 	case m.tab == tabFleet:
 		hints = append(hints, [2]string{"enter", "devices"}, [2]string{"a", "replicant commands"})
 	case m.tab == tabComms:
@@ -129,7 +129,7 @@ func (m *Model) footer() string {
 	case m.tab == tabUplink:
 		hints = append(hints, [2]string{"s", "local/bobd"}, [2]string{"r", "register/rotate"}, [2]string{"enter", "paste token"}, [2]string{"d", "delete token"})
 	}
-	if m.msg == nil && m.acct == nil && m.cmdp == nil && !m.editing {
+	if m.msg == nil && m.acct == nil && m.cmdp == nil && m.devp == nil && !m.editing {
 		hints = append(hints, [2]string{"q", "quit"})
 	}
 	parts := make([]string, len(hints))
@@ -291,8 +291,13 @@ func (m *Model) fleetView(h int) string {
 		}
 		rows = append(rows, row)
 	}
-	if m.cmdp != nil {
+	switch {
+	case m.cmdp != nil:
 		return m.commandOverlay(h)
+	case m.msg != nil:
+		return m.messageOverlay(h)
+	case m.devp != nil:
+		return m.deviceOverlay(h)
 	}
 	r, _ := m.selected()
 	var dev []string
