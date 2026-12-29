@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +16,7 @@ type Scope int
 const (
 	Replicant Scope = iota
 	Device
+	Event // a location event; the target is "LOCATION/DESIGNATION"
 )
 
 // Tier decides how much confirmation a command needs before it is sent.
@@ -31,8 +33,9 @@ func (t Tier) String() string { return [...]string{"safe", "costly", "irreversib
 type ArgKind int
 
 const (
-	Text     ArgKind = iota // free text, such as a location code
-	Resource                // one of Resources
+	Text         ArgKind = iota // free text, such as a location code
+	Resource                    // one of Resources
+	ResourceList                // amounts such as "250 conductive, 100 silicates"
 )
 
 type Arg struct {
@@ -74,6 +77,12 @@ var Catalogue = []Command{
 	{Name: "travel", Summary: "Fly the device to a location in this system", Scope: Device, Tier: Costly, Preview: true,
 		Args: []Arg{{Name: "destination", Required: true, Hint: "CORJORYX-2, or a belt such as CORJORYX-BELT-1"}}},
 	{Name: "scan", Summary: "Scan the planet, moon or belt the drone is at", Scope: Device, Tier: Safe},
+	{Name: "collect_resources", Summary: "Load resources from this location into the cargo hold", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "resources", Kind: ResourceList, Required: true, Hint: "250 conductive, 100 silicates"}}},
+	{Name: "deposit_resources", Summary: "Unload cargo here (leave blank to empty the hold)", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "resources", Kind: ResourceList, Hint: "blank empties the hold"}}},
+
+	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
 }
 
@@ -124,8 +133,22 @@ func (c Command) Build(target string, args map[string]string) (Request, error) {
 			continue
 		case a.Kind == Resource && !slices.Contains(Resources, v):
 			return Request{}, fmt.Errorf("unknown resource %q", v)
+		case a.Kind == ResourceList:
+			amounts, err := ParseResources(v)
+			if err != nil {
+				return Request{}, err
+			}
+			body[a.Name] = amounts
+			continue
 		}
 		body[a.Name] = v
+	}
+	if c.Scope == Event {
+		loc, designation, ok := strings.Cut(target, "/")
+		if !ok || loc == "" || designation == "" {
+			return Request{}, fmt.Errorf("event target must be LOCATION/DESIGNATION, got %q", target)
+		}
+		return Request{Method: http.MethodPost, Path: "/v1/locations/" + url.PathEscape(loc) + "/events/" + url.PathEscape(designation), Body: body}, nil
 	}
 	code := url.PathEscape(target)
 	if c.Scope == Device {
@@ -148,13 +171,41 @@ func (c Command) BuildPreview(target string, args map[string]string) (Request, b
 	return r, true, nil
 }
 
+// ParseResources reads amounts written the way bobctl shows them: "250 conductive, silicates 100, rares:5".
+// Blank means none.
+func ParseResources(s string) (map[string]int, error) {
+	out := map[string]int{}
+	for part := range strings.SplitSeq(s, ",") {
+		fields := strings.Fields(strings.ReplaceAll(part, ":", " "))
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 2 {
+			return nil, fmt.Errorf("write amounts like \"250 conductive\", got %q", strings.TrimSpace(part))
+		}
+		name, num := fields[0], fields[1]
+		if _, err := strconv.Atoi(name); err == nil {
+			name, num = num, name
+		}
+		n, err := strconv.Atoi(num)
+		switch {
+		case err != nil || n <= 0:
+			return nil, fmt.Errorf("%q needs a positive amount", strings.TrimSpace(part))
+		case !slices.Contains(Resources, name):
+			return nil, fmt.Errorf("unknown resource %q", name)
+		}
+		out[name] += n
+	}
+	return out, nil
+}
+
 // Invalidates names the cache keys whose data a command changes, so only those are fetched again.
 func (c Command) Invalidates(replicantCode string) []string {
 	keys := []string{"devices", "events"}
 	if replicantCode != "" {
 		keys = append(keys, "replicants/"+replicantCode)
 	}
-	if c.Name == "print" || c.Name == "start_mining" || c.Name == "deploy" || c.Name == "stow" {
+	if slices.Contains([]string{"print", "start_mining", "deploy", "stow", "collect_resources", "deposit_resources", "resolve"}, c.Name) {
 		keys = append(keys, "inventory")
 	}
 	return keys

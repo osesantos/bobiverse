@@ -215,9 +215,13 @@ func (m *Model) messageOverlay(h int) string {
 	for i := range rows {
 		rows[i] = shown[i] + " " + bar[i]
 	}
-	footer := sMuted.Render("esc close")
+	act := ""
+	if m.msg.ev.Mission != nil {
+		act = "a actions · "
+	}
+	footer := sMuted.Render(act + "esc close")
 	if len(all) > visible {
-		footer = sMuted.Render(fmt.Sprintf("j/k scroll · pgup/pgdn page · g/G top/bottom · esc close   %d–%d of %d", m.msg.offset+1, end, len(all)))
+		footer = sMuted.Render(fmt.Sprintf("j/k scroll · pgup/pgdn page · g/G top/bottom · %sesc close   %d–%d of %d", act, m.msg.offset+1, end, len(all)))
 	}
 	rows = append(rows, "", footer)
 	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel("TRANSMISSION", strings.Join(rows, "\n"), w, boxH, true))
@@ -273,7 +277,7 @@ func missionCard(m game.Mission, textW int, inv map[string]map[string]int) []str
 		rewards = append(rewards, kv[0]+" "+kv[1])
 	}
 	lines = append(lines, listRows("rewards", rewards, func(s string) string { return sGood.Render(s) }, textW)...)
-	return append(lines, "")
+	return append(lines, "", sPrimary.Render("a")+sMuted.Render(" actions: resolve, collect, deposit"), "")
 }
 
 // richest finds the location, other than skip, holding the most of a resource.

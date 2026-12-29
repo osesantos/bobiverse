@@ -246,6 +246,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.msg != nil {
 			switch k := msg.String(); k {
+			case "a":
+				if mi := m.msg.ev.Mission; mi != nil {
+					m.missionActions(*mi)
+				}
 			case "esc", "enter", "q":
 				m.msg = nil
 			default:
@@ -390,7 +394,7 @@ func (m *Model) paste(msg tea.PasteMsg) tea.Cmd {
 		p := m.cmdp
 		switch {
 		case p.busy:
-		case p.stage == stageForm && p.cmd.Args[p.focus].Kind == commands.Text:
+		case p.stage == stageForm && p.cmd.Args[p.focus].Kind != commands.Resource:
 			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
 		case p.stage == stageReview && p.cmd.Tier == commands.Irreversible:
 			p.confirm, cmd = p.confirm.Update(msg)

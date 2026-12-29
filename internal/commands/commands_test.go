@@ -32,7 +32,7 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 9 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 11 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -107,5 +107,52 @@ func TestSurveyDroneCommands(t *testing.T) {
 	p, ok, err := getIn(Device, "travel").BuildPreview("46720931", map[string]string{"destination": "CORJORYX-2"})
 	if !ok || err != nil || p.Path != "/v1/devices/46720931" || p.Body["command"] != "travel" || p.Body["dry_run"] != true {
 		t.Fatalf("device travel should dry-run on the device endpoint, got %+v %v %v", p, ok, err)
+	}
+}
+
+func TestParseResources(t *testing.T) {
+	got, err := ParseResources(" 250 conductive, silicates 100 ,rares:5 ")
+	if err != nil || len(got) != 3 || got["conductive"] != 250 || got["silicates"] != 100 || got["rares"] != 5 {
+		t.Fatalf("parsed = %v, %v", got, err)
+	}
+	for _, bad := range []string{"250 gold", "conductive", "-5 carbon", "x carbon"} {
+		if _, err := ParseResources(bad); err == nil {
+			t.Errorf("%q should be rejected", bad)
+		}
+	}
+	if got, err := ParseResources("  "); err != nil || len(got) != 0 {
+		t.Fatal("blank means none")
+	}
+}
+
+func TestTransportCommands(t *testing.T) {
+	r, err := getIn(Device, "collect_resources").Build("7FE981A0", map[string]string{"resources": "50 carbon, 30 structural"})
+	res, _ := r.Body["resources"].(map[string]int)
+	if err != nil || r.Body["command"] != "collect_resources" || res["carbon"] != 50 || res["structural"] != 30 {
+		t.Fatalf("collect = %+v %v", r, err)
+	}
+	if _, err := getIn(Device, "collect_resources").Build("7FE981A0", nil); err == nil {
+		t.Fatal("collect needs amounts")
+	}
+	r, err = getIn(Device, "deposit_resources").Build("7FE981A0", nil)
+	if err != nil || r.Body["resources"] != nil || r.Body["command"] != "deposit_resources" {
+		t.Fatalf("a blank deposit should empty the hold (no resources key): %+v %v", r, err)
+	}
+}
+
+func TestResolveEvent(t *testing.T) {
+	c := getIn(Event, "resolve")
+	r, err := c.Build("CORJORYX-5/CORJORYX-5-EVT-001", nil)
+	if err != nil || r.Method != "POST" || r.Path != "/v1/locations/CORJORYX-5/events/CORJORYX-5-EVT-001" || len(r.Body) != 0 || c.Tier != Costly {
+		t.Fatalf("resolve = %+v %v tier=%v", r, err, c.Tier)
+	}
+	if _, err := c.Build("no-slash", nil); err == nil {
+		t.Fatal("resolve needs location/designation")
+	}
+	keys := c.Invalidates("")
+	for _, k := range []string{"inventory", "events"} {
+		if !slices.Contains(keys, k) {
+			t.Errorf("resolve should invalidate %s", k)
+		}
 	}
 }

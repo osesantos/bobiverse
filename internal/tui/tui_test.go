@@ -1740,3 +1740,90 @@ func TestMissionCardShowsWhereYourResourcesAre(t *testing.T) {
 		t.Error("a need already covered here should not point elsewhere")
 	}
 }
+
+// missionSetup puts a transport drone at the belt holding the stock, and opens the mission card on COMMS.
+func missionSetup(t *testing.T) (*Model, *invalidatingFeed, game.Mission) {
+	m, feed := commandModel(t)
+	m.snap.LocalInventory = map[string]map[string]int{"SOL-BELT-1": {"conductive": 285, "silicates": 125}}
+	m.snap.Replicants[0].Devices = append(m.snap.Replicants[0].Devices, game.Device{Code: "7FE981A0", Type: "transport_drone",
+		Location: "SOL-BELT-1", CargoUsed: 5, CargoCap: 20, Commands: []string{"collect_resources", "deposit_resources", "travel"}})
+	mi := game.Mission{Designation: "SOL-2-EVT-001", Location: "SOL-2", Title: "Electronics Shortage", Tier: 1,
+		Needs: []game.Need{{Resource: "conductive", Required: 250}, {Resource: "silicates", Required: 100}}}
+	m.snap.Events = []game.Event{{ID: "1", Name: "location event", Category: "event", CreatedAt: t0, Mission: &mi}}
+	send(m, "4", "enter")
+	return m, feed, mi
+}
+
+func TestMissionActionsOfferResolveAndPrefilledTransport(t *testing.T) {
+	m, _, _ := missionSetup(t)
+	if !strings.Contains(screen(m), "a actions") {
+		t.Fatal("the mission card should offer a")
+	}
+	send(m, "a")
+	if m.cmdp == nil {
+		t.Fatal("a on a mission should open its actions")
+	}
+	var names []string
+	for _, e := range m.cmdp.entries {
+		names = append(names, e.cmd.Name+" "+e.target)
+	}
+	want := []string{"resolve SOL-2/SOL-2-EVT-001", "collect_resources 7FE981A0", "deposit_resources 7FE981A0"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("entries = %v, want %v", names, want)
+	}
+	out := screen(m)
+	if !strings.Contains(out, "missing 250 conductive, 100 silicates") || !strings.Contains(out, "no replicant at SOL-2") {
+		t.Fatal("resolve should say why it is not ready")
+	}
+	if got := m.cmdp.entries[1].prefill["resources"]; got != "15 conductive" {
+		t.Fatalf("collect should prefill what is missing, capped by the 15 free cargo, got %q", got)
+	}
+}
+
+func TestCollectFromMissionSendsThePrefill(t *testing.T) {
+	m, feed, _ := missionSetup(t)
+	send(m, "a", "down", "enter")
+	if m.cmdp.stage != stageForm || m.cmdp.args()["resources"] != "15 conductive" {
+		t.Fatalf("form should hold the prefill, got %v", m.cmdp.args())
+	}
+	send(m, "enter", "y")
+	p := stub(m).posts
+	res, _ := p[0].body["resources"].(map[string]int)
+	if len(p) != 1 || p[0].path != "/v1/devices/7FE981A0" || p[0].body["command"] != "collect_resources" || res["conductive"] != 15 {
+		t.Fatalf("posts = %+v", p)
+	}
+	if !slices.Contains(feed.keys, "inventory") {
+		t.Fatal("moving cargo should refresh the inventory")
+	}
+}
+
+func TestResolveFromMission(t *testing.T) {
+	m, feed, _ := missionSetup(t)
+	send(m, "a", "enter")
+	if m.cmdp.stage != stageReview || !strings.Contains(screen(m), "POST /v1/locations/SOL-2/events/SOL-2-EVT-001") {
+		t.Fatal("resolve should go straight to review with the exact request")
+	}
+	send(m, "y")
+	if p := stub(m).posts; len(p) != 1 || p[0].path != "/v1/locations/SOL-2/events/SOL-2-EVT-001" {
+		t.Fatalf("posts = %+v", p)
+	}
+	for _, k := range []string{"location-events/SOL-2", "locations/SOL-2", "inventory"} {
+		if !slices.Contains(feed.keys, k) {
+			t.Errorf("resolve should drop %s, got %v", k, feed.keys)
+		}
+	}
+	send(m, "esc")
+	if m.cmdp != nil || m.msg == nil {
+		t.Fatal("esc after the result should return to the mission card")
+	}
+}
+
+func TestBadAmountsAreRejectedInTheForm(t *testing.T) {
+	m, _, _ := missionSetup(t)
+	send(m, "a", "down", "enter")
+	m.cmdp.inputs[0].SetValue("250 gold")
+	send(m, "enter")
+	if m.cmdp.stage != stageForm || !strings.Contains(screen(m), "unknown resource") {
+		t.Fatal("bad amounts should stay in the form with an error")
+	}
+}

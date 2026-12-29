@@ -427,6 +427,9 @@ func (m *Model) starfield(w, h int, target string) string {
 // ── COMMS ─────────────────────────────────────────────────────────────
 
 func (m *Model) commsView(h int) string {
+	if m.cmdp != nil {
+		return m.commandOverlay(h)
+	}
 	if m.msg != nil {
 		return m.messageOverlay(h)
 	}

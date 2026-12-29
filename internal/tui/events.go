@@ -72,6 +72,10 @@ func (m *Model) updateEvents(k string) tea.Cmd {
 		p.sel = clamp(p.sel+1, len(p.list))
 	case "k", "up":
 		p.sel = clamp(p.sel-1, len(p.list))
+	case "a":
+		if len(p.list) > 0 {
+			m.missionActions(p.list[clamp(p.sel, len(p.list))])
+		}
 	case "enter":
 		if len(p.list) > 0 {
 			mi := p.list[clamp(p.sel, len(p.list))]
@@ -117,6 +121,6 @@ func (m *Model) eventsOverlay(h int) string {
 		}
 		lines = append(lines, row)
 	}
-	lines = append(lines, "", sMuted.Render("↑/↓ choose · enter open · esc close"))
+	lines = append(lines, "", sMuted.Render("↑/↓ choose · enter open · a actions · esc close"))
 	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel("EVENTS", strings.Join(lines, "\n"), w, len(lines)+2, true))
 }

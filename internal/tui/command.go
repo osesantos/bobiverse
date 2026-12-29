@@ -72,6 +72,7 @@ type cmdEntry struct {
 	replicantCode string
 	star          string
 	note          string
+	prefill       map[string]string // arg values for this entry only, such as amounts still needed
 }
 
 // sameTarget turns a command list into entries that all go to the popup's own target.
@@ -96,6 +97,9 @@ func (p *cmdPopup) visible() []cmdEntry {
 // pickEntry adopts the entry's target, then continues as choose does.
 func (p *cmdPopup) pickEntry(e cmdEntry) tea.Cmd {
 	p.scope, p.target, p.label, p.replicantCode, p.star = e.cmd.Scope, e.target, e.label, e.replicantCode, e.star
+	if e.prefill != nil {
+		p.prefill = e.prefill
+	}
 	return p.choose(e.cmd)
 }
 
@@ -162,7 +166,7 @@ func (p *cmdPopup) choose(c commands.Command) tea.Cmd {
 func (p *cmdPopup) focusArg() tea.Cmd {
 	var cmd tea.Cmd
 	for i := range p.inputs {
-		if i == p.focus && p.cmd.Args[i].Kind == commands.Text {
+		if i == p.focus && p.cmd.Args[i].Kind != commands.Resource {
 			cmd = p.inputs[i].Focus()
 		} else {
 			p.inputs[i].Blur()
@@ -247,7 +251,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			p.err, p.stage = "", stageReview
 			return m.startReview()
-		case arg.Kind == commands.Text:
+		case arg.Kind != commands.Resource:
 			var cmd tea.Cmd
 			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
 			return cmd
@@ -334,6 +338,9 @@ func (m *Model) commandResult(msg tea.Msg) {
 			if p.cmd.Name == "scan" && p.star != "" {
 				keys = append(keys, "systems/"+p.star)
 			}
+			if loc, _, ok := strings.Cut(p.target, "/"); ok && p.scope == commands.Event {
+				keys = append(keys, "location-events/"+loc, "locations/"+loc)
+			}
 			inv.Invalidate(keys...)
 		}
 		m.flash(nil, fmt.Sprintf("%s sent to %s", p.cmd.Name, p.label))
@@ -377,11 +384,15 @@ func (m *Model) commandOverlay(h int) string {
 		if len(vis) == 0 {
 			lines = append(lines, sMuted.Render("no commands available for this selection"))
 		}
+		nameW := 0
+		for _, e := range vis {
+			nameW = max(nameW, len(e.cmd.Name))
+		}
 		for i, e := range vis {
 			c := e.cmd
 			row := fmt.Sprintf("%-14s %s %s", c.Name, tierStyle(c.Tier).Render(fmt.Sprintf("%-8s", c.Tier)), sMuted.Render(c.Summary))
 			if p.heading != "" {
-				row = fmt.Sprintf("%-8s %s %s", c.Name, sText.Render(fmt.Sprintf("%-34s", e.label)), sMuted.Render(e.note))
+				row = fmt.Sprintf("%-*s %s %s", nameW, c.Name, sText.Render(fmt.Sprintf("%-30s", e.label)), sMuted.Render(e.note))
 			}
 			if i == clamp(p.pick, len(vis)) {
 				row = sSel.Render("▸ ") + row
@@ -389,6 +400,11 @@ func (m *Model) commandOverlay(h int) string {
 				row = "  " + row
 			}
 			lines = append(lines, row)
+		}
+		if p.heading != "" && len(vis) > 0 {
+			if e := vis[clamp(p.pick, len(vis))]; e.note != "" {
+				lines = append(lines, "", ansi.Wrap(sMuted.Render(e.label+": ")+e.note, textW, " "))
+			}
 		}
 		hints = "type to filter · ↑/↓ choose · enter select · esc close"
 	case stageForm:

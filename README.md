@@ -94,7 +94,8 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 | Selection | Commands (first slice) |
 |---|---|
 | Replicant | `travel` (costly, dry run first), `scan`, `print` (costly) |
-| Device | `deploy`, `stow`, `recall`, `start_mining`, `retarget`, `deactivate`, `travel` (costly, dry run first), and for survey drones `scan` and `search`; offered only when the device's `available_commands` includes them |
+| Device | `deploy`, `stow`, `recall`, `start_mining`, `retarget`, `deactivate`, `travel` (costly, dry run first), survey drones `scan` and `search`, transports `collect_resources` and `deposit_resources` (amounts like `250 conductive, 100 silicates`; blank deposit empties the hold); offered only when the device's `available_commands` includes them |
+| Mission | `resolve` (costly): `POST /v1/locations/{loc}/events/{designation}` |
 
 - 🧭 The host vessel is listed first among the devices (`⬢ host`).
 - 🔍 `enter` on a device opens it with two tabs, switched with `tab`:
@@ -120,6 +121,7 @@ On STARMAP, `enter` opens the selected star's SYSTEM view. `esc` goes back.
 - 🪐 One orbit line on a log scale, so a planet at 0.08 AU and the Oort cloud at 2,676 AU fit together. The habitable zone is shaded above.
 - 🔭 `←`/`→` picks a body. Its panel shows type, distance, moons, salvage and belt resources as gauges. The system panel shows the star, habitable zone, entry point, life, mining bonus, stations and shops.
 - ▲ marks your replicants; dots under a planet are its moons.
+- 🎯 `a` on a mission card (COMMS or the EVENTS list) opens its actions: **resolve** with a readiness note (what's missing, whether a replicant is there), plus **collect** for each transport you own, prefilled with what's still missing (capped by the stock where it is and its free cargo), and **deposit** for loaded transports.
 - ★ `enter` on a body lists the location events (missions) discovered there, from `GET /v1/locations/{body}/events` (cached, cleared when an event is found or completed). `enter` on one opens its mission card; `esc` goes back.
 - 🚀 `a` on a body offers travel there for **every unit that can travel**: each replicant's vessel and every device whose `available_commands` include `travel`, units in this system first. Type part of a name or code to filter. The destination is filled in and the dry run runs first. Scan is offered too when the system is unscanned.
 - 🪨 Rest on a body for half a second and its details are read from `GET /v1/locations/{body}`: physical facts (gravity, temperature, atmosphere, water, orbit), life, tags, belt scarcity, moons, resource sites, your devices there, the stock at that location, and any ★ mission. Passing a body costs nothing.
