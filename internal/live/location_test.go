@@ -278,3 +278,11 @@ func TestSalvageStartsAreFoundInTheArchive(t *testing.T) {
 		t.Fatalf("the archive page should be read once and then cached, calls = %v", calls)
 	}
 }
+
+func TestBeltSitesShowAmountsLeftOfOriginal(t *testing.T) {
+	l := loc(t, "NUNKA-BELT-1", `{"location":"NUNKA-BELT-1","belt":{"density":"moderate","resources":{"carbon":"high"},
+		"resource_sites":[{"designation":"NUNKA-BELT-1-SITE-17","resources":{"structural":{"availability":"moderate","original":57,"remaining":40}}}]}}`)
+	if len(l.Sites) != 1 || l.Sites[0].Resources[0].Amount != "40/57" {
+		t.Fatalf("belt sites = %+v", l.Sites)
+	}
+}

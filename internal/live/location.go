@@ -63,7 +63,7 @@ func (f *Feed) Location(ctx context.Context, code string) (game.Location, error)
 var ttlArchive = 24 * time.Hour
 
 // salvageStarts reads the starting amounts of salvage sites from salvage.discovered events: the recent stream
-// first, then up to three archive pages while a site reported in percent is still missing.
+// first, then up to ten archive pages (cached a day, they never change) while a site in percent is still missing.
 func (f *Feed) salvageStarts(ctx context.Context, sites []game.Site) map[string]map[string]float64 {
 	q := url.Values{"event": {"salvage.discovered"}, "limit": {"100"}}
 	ev, _ := fetch[eventsResp](ctx, f, "events/salvage", "/v1/events", q, ttlSystem)
@@ -71,7 +71,7 @@ func (f *Feed) salvageStarts(ctx context.Context, sites []game.Site) map[string]
 	missing := func() bool {
 		return slices.ContainsFunc(sites, func(s game.Site) bool { _, ok := start[s.Code]; return !ok && inPercent(s) })
 	}
-	for range 3 {
+	for range 10 {
 		id, ok := strings.CutPrefix(ev.NextCursor, "archive:")
 		if !ok || !missing() {
 			break
@@ -150,6 +150,12 @@ func locationFrom(code string, r locationResp) game.Location {
 		for _, k := range resourceOrder(res) {
 			v, _ := scalar(res[k])
 			loc.Scarcity = append(loc.Scarcity, [2]string{k, v})
+		}
+		sites, _ := b["resource_sites"].([]any)
+		for _, x := range sites {
+			if m, ok := x.(map[string]any); ok {
+				loc.Sites = append(loc.Sites, siteFrom(m))
+			}
 		}
 	}
 	for _, mn := range r.Moons {
