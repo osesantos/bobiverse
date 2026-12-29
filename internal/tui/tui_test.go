@@ -1874,7 +1874,7 @@ func (beltSiteFeed) System(context.Context, string) (game.System, error) {
 }
 
 func (beltSiteFeed) Location(_ context.Context, code string) (game.Location, error) {
-	return game.Location{Code: code, SiteCodes: []string{"SOL-BELT-1-SITE-0", "SOL-BELT-1-SITE-17"}}, nil
+	return game.Location{Code: code, Sites: []game.Site{{Code: "SOL-BELT-1-SITE-0"}, {Code: "SOL-BELT-1-SITE-17"}}}, nil
 }
 
 func TestStartMiningPicksABeltResourceSite(t *testing.T) {
@@ -1883,5 +1883,23 @@ func TestStartMiningPicksABeltResourceSite(t *testing.T) {
 	send(m, "2", "enter", "j", "j", "j", "a", "s", "t", "a", "r", "t", "enter", "tab", "left")
 	if out := screen(m); !strings.Contains(out, "◂ SOL-BELT-1-SITE-17 ▸") {
 		t.Fatalf("← from any site should wrap to the last belt site:\n%s", out)
+	}
+}
+
+func TestLocationListsEachSiteWithItsResources(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.w = 190
+	m.sysv = &systemView{locs: map[string]game.Location{"CORJORYX-1": {Code: "CORJORYX-1", Sites: []game.Site{
+		{Code: "CORJORYX-1-SAL-1", Kind: "wrecked relay", Resources: [][2]string{{"structural", "80"}, {"volatiles", "120"}}},
+		{Code: "CORJORYX-1-SAL-2"},
+	}}}, locErr: map[string]string{}, fetching: map[string]bool{}}
+	out := ansi.Strip(strings.Join(m.locationLines(game.Body{Designation: "CORJORYX-1"}), "\n"))
+	for _, want := range []string{
+		"sites      CORJORYX-1-SAL-1\u00a0· wrecked relay\u00a0· structural 80\u00a0· volatiles 120",
+		"           CORJORYX-1-SAL-2",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
 	}
 }

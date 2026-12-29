@@ -63,17 +63,7 @@ func locationFrom(code string, r locationResp) game.Location {
 			Type: cmp.Or(str(mn, "type"), str(mn, "category"), str(mn, "location_type")), Scanned: scanned})
 	}
 	for _, s := range r.ResourceSites {
-		name := cmp.Or(str(s, "designation"), str(s, "site"), str(s, "name"))
-		if code := cmp.Or(str(s, "designation"), str(s, "site")); code != "" {
-			loc.SiteCodes = append(loc.SiteCodes, code)
-		}
-		if res := cmp.Or(str(s, "resource_type"), str(s, "resource")); res != "" {
-			name += " " + res
-		}
-		if q := cmp.Or(str(s, "remaining"), str(s, "quantity")); q != "" {
-			name += " " + q
-		}
-		loc.Sites = append(loc.Sites, name)
+		loc.Sites = append(loc.Sites, siteFrom(s))
 	}
 	for _, d := range r.Devices {
 		loc.Devices = append(loc.Devices, game.Device{Code: str(d, "device_code"), Type: str(d, "device_type"), Status: str(d, "status")})
@@ -167,4 +157,25 @@ func (f *Feed) LocationEvents(ctx context.Context, code string) ([]game.Mission,
 		}
 	}
 	return out, err
+}
+
+// siteFrom reads a resource site in each documented shape: plain amounts (salvage.discovered), objects with
+// remaining (scan.completed), or resources_remaining_pct (asteroid docs).
+func siteFrom(s map[string]any) game.Site {
+	site := game.Site{Code: cmp.Or(str(s, "designation"), str(s, "site"), str(s, "name")), Kind: strings.ReplaceAll(str(s, "salvage_type"), "_", " ")}
+	res, _ := s["resources"].(map[string]any)
+	for _, k := range resourceOrder(res) {
+		v := res[k]
+		if o, ok := v.(map[string]any); ok {
+			v = cmp.Or(o["remaining"], o["availability"])
+		}
+		n, _ := scalar(v)
+		site.Resources = append(site.Resources, [2]string{k, n})
+	}
+	pct, _ := s["resources_remaining_pct"].(map[string]any)
+	for _, k := range resourceOrder(pct) {
+		n, _ := scalar(pct[k])
+		site.Resources = append(site.Resources, [2]string{k, n + "%"})
+	}
+	return site
 }

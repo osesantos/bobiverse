@@ -54,8 +54,7 @@ type Location struct {
 	Scarcity  [][2]string // belts: resource and scarcity, scarce → rich
 	Density   string
 	Moons     []Moon
-	Sites     []string
-	SiteCodes []string // designations of Sites, for commands that target a site
+	Sites     []Site
 	Devices   []Device
 	Stock     map[string]int
 	Mission   *Mission
@@ -65,4 +64,11 @@ type Moon struct {
 	Designation string
 	Type        string
 	Scanned     bool
+}
+
+// Site is one resource or salvage site at a location: what it is and what is left, per resource.
+type Site struct {
+	Code      string
+	Kind      string      // salvage type in words, such as "wrecked relay"; empty for plain resource sites
+	Resources [][2]string // resource and amount left (a percentage when the API only reports that)
 }

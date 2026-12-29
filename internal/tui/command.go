@@ -216,7 +216,10 @@ func (m *Model) loadSites() tea.Cmd {
 		}
 		if ls, ok := src.(LocationSource); ok {
 			l, _ := ls.Location(ctx, loc)
-			sites = append(slices.Clone(sites), l.SiteCodes...)
+			sites = slices.Clone(sites)
+			for _, s := range l.Sites {
+				sites = append(sites, s.Code)
+			}
 		}
 		return cmdSitesMsg{location: loc, sites: sites}
 	}

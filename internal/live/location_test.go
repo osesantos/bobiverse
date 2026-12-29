@@ -70,7 +70,7 @@ func TestPlanetExtras(t *testing.T) {
 	if len(l.Moons) != 1 || l.Moons[0].Designation != "CORJORYX-5-1" || l.Devices[0].Status != "scanning" || l.Stock["conductive"] != 40 {
 		t.Fatalf("extras = %+v", l)
 	}
-	if !slices.Equal(l.Sites, []string{"CORJORYX-5-SITE-0 rares"}) || l.Mission == nil || l.Mission.Title != "Electronics Shortage" {
+	if len(l.Sites) != 1 || l.Sites[0].Code != "CORJORYX-5-SITE-0" || l.Mission == nil || l.Mission.Title != "Electronics Shortage" {
 		t.Fatalf("sites/mission = %v %+v", l.Sites, l.Mission)
 	}
 }
@@ -124,7 +124,35 @@ const beltSites = `{"location": "NUNKA-BELT-1", "belt": {"designation": "NUNKA-B
   {"designation": "NUNKA-BELT-1-SITE-17", "name": "NUNKA-BELT-1 Site 17", "resources": {"structural": {"remaining": 57}}}]}`
 
 func TestLocationKeepsSiteDesignations(t *testing.T) {
-	if l := loc(t, "NUNKA-BELT-1", beltSites); !slices.Equal(l.SiteCodes, []string{"NUNKA-BELT-1-SITE-0", "NUNKA-BELT-1-SITE-17"}) {
-		t.Fatalf("site codes = %v", l.SiteCodes)
+	l := loc(t, "NUNKA-BELT-1", beltSites)
+	if len(l.Sites) != 2 || l.Sites[0].Code != "NUNKA-BELT-1-SITE-0" || l.Sites[1].Code != "NUNKA-BELT-1-SITE-17" {
+		t.Fatalf("sites = %+v", l.Sites)
+	}
+}
+
+// siteShapes holds one site per documented resources shape: salvage.discovered amounts, scan.completed
+// objects with remaining, and the asteroid docs' resources_remaining_pct.
+const siteShapes = `{"location": "CORJORYX-1", "resource_sites": [
+  {"designation": "CORJORYX-1-SAL-1", "name": "Wrecked Relay", "salvage_type": "wrecked_relay", "resources": {"volatiles": 120, "structural": 80}},
+  {"designation": "NUNKA-BELT-1-SITE-17", "resources": {"carbon": {"availability": "high", "remaining": 0, "original": 20},
+    "structural": {"availability": "moderate", "remaining": 57, "original": 57}}},
+  {"designation": "DELTA-OBJ-3-SITE-0", "resources_remaining_pct": {"carbon": 100, "volatiles": 72}},
+  {"designation": "CORJORYX-1-SAL-2"}]}`
+
+func TestSiteResourcesFromEveryDocumentedShape(t *testing.T) {
+	l := loc(t, "CORJORYX-1", siteShapes)
+	want := []game.Site{
+		{Code: "CORJORYX-1-SAL-1", Kind: "wrecked relay", Resources: [][2]string{{"structural", "80"}, {"volatiles", "120"}}},
+		{Code: "NUNKA-BELT-1-SITE-17", Resources: [][2]string{{"structural", "57"}, {"carbon", "0"}}},
+		{Code: "DELTA-OBJ-3-SITE-0", Resources: [][2]string{{"carbon", "100%"}, {"volatiles", "72%"}}},
+		{Code: "CORJORYX-1-SAL-2"},
+	}
+	if len(l.Sites) != len(want) {
+		t.Fatalf("sites = %+v", l.Sites)
+	}
+	for i, w := range want {
+		if g := l.Sites[i]; g.Code != w.Code || g.Kind != w.Kind || !slices.Equal(g.Resources, w.Resources) {
+			t.Fatalf("site %d = %+v, want %+v", i, g, w)
+		}
 	}
 }

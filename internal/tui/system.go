@@ -523,7 +523,22 @@ func (m *Model) locationLines(b game.Body) []string {
 		moons[i] = mn.Designation + " " + mn.Type
 	}
 	lines = append(lines, listRows("moons", moons, func(s string) string { return sText.Render(s) }, w)...)
-	lines = append(lines, listRows("sites", l.Sites, func(s string) string { return sText.Render(s) }, w)...)
+	for i, s := range l.Sites {
+		items := []string{s.Code}
+		if s.Kind != "" {
+			items = append(items, s.Kind)
+		}
+		for _, r := range s.Resources {
+			items = append(items, strings.TrimSpace(r[0]+" "+r[1]))
+		}
+		style := func(it string) string {
+			if it == s.Code {
+				return sText.Render(it)
+			}
+			return sMuted.Render(it)
+		}
+		lines = append(lines, listRows(map[bool]string{true: "sites"}[i == 0], items, style, w)...)
+	}
 	if mi := l.Mission; mi != nil {
 		lines = append(lines, "", sPrimary.Render("★ "+mi.Title)+sMuted.Render(fmt.Sprintf("  tier %d · enter for events here", mi.Tier)))
 	}
