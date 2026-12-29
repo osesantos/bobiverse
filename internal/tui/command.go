@@ -38,8 +38,12 @@ type cmdPopup struct {
 	loadingSites  bool
 	units         []string          // your other devices in the system, most damaged first, for DeviceCode args
 	unitLabels    map[string]string // device type and condition, by code
+	stock         map[string]int    // collect_resources: stock where the device stands; nil keeps the text field
+	load          map[string]int    // collect_resources: the amount chosen per resource
+	free          int               // free cargo, or -1 when the hold has no known capacity
+	row           int               // the focused resource row
+	typed         bool              // digits extend the amount until the row changes
 	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
-	hint          string            // shown under the form
 	offset        int               // first visible line when the popup scrolls
 	entries       []cmdEntry
 	heading       string // replaces the "Target" line when entries have their own targets
@@ -81,7 +85,6 @@ type cmdEntry struct {
 	star          string
 	note          string
 	prefill       map[string]string // arg values for this entry only, such as amounts still needed
-	hint          string            // shown under the form, such as the stock where a transport stands
 }
 
 // sameTarget turns a command list into entries that all go to the popup's own target.
@@ -109,7 +112,6 @@ func (p *cmdPopup) pickEntry(e cmdEntry) tea.Cmd {
 	if e.prefill != nil {
 		p.prefill = e.prefill
 	}
-	p.hint = e.hint
 	return p.choose(e.cmd)
 }
 
@@ -154,18 +156,6 @@ func (m *Model) openCommands() {
 		cmds = commands.For(commands.Device, d.Commands)
 	}
 	p.entries = p.sameTarget(cmds)
-	if d, ok := m.selectedDevice(); ok && m.fleetDev {
-		for i, e := range p.entries {
-			if e.cmd.Name == "collect_resources" {
-				stock := m.snap.LocalInventory[d.Location]
-				p.entries[i].prefill = map[string]string{"resources": amounts(fitCargo(stock, stock, d))}
-				p.entries[i].hint = "here " + cmp.Or(amounts(stock), "nothing stocked")
-				if d.CargoCap > 0 {
-					p.entries[i].hint += fmt.Sprintf(" · cargo %d/%d", d.CargoUsed, d.CargoCap)
-				}
-			}
-		}
-	}
 	m.cmdp = p
 }
 
@@ -189,7 +179,7 @@ func (p *cmdPopup) choose(c commands.Command) tea.Cmd {
 func (p *cmdPopup) focusArg() tea.Cmd {
 	var cmd tea.Cmd
 	for i := range p.inputs {
-		if i == p.focus && p.options(i) == nil {
+		if i == p.focus && p.options(i) == nil && !p.rowsAt(i) {
 			cmd = p.inputs[i].Focus()
 		} else {
 			p.inputs[i].Blur()
@@ -235,6 +225,85 @@ func repairTargets(snap game.Snapshot, star, self string) ([]string, map[string]
 		}
 	}
 	return codes, labels
+}
+
+// rowsAt reports whether arg i is chosen as one amount per stocked resource instead of typed.
+func (p *cmdPopup) rowsAt(i int) bool {
+	return p.stock != nil && p.cmd.Args[i].Kind == commands.ResourceList
+}
+
+// stockRows lists the resources stocked here, in the usual order.
+func stockRows(stock map[string]int) []string {
+	return slices.DeleteFunc(resourceOrder(stock), func(r string) bool { return stock[r] <= 0 })
+}
+
+// maxFor is the most of r that can be loaded: what is stocked, and what still fits beside the other rows.
+func (p *cmdPopup) maxFor(r string) int {
+	limit := p.stock[r]
+	if p.free >= 0 {
+		used := 0
+		for k, n := range p.load {
+			if k != r {
+				used += n
+			}
+		}
+		limit = min(limit, p.free-used)
+	}
+	return max(limit, 0)
+}
+
+// setupStock gives collect_resources one row per resource stocked where the device stands, starting from the
+// prefilled amounts (or everything) limited to what fits.
+func (m *Model) setupStock() {
+	p := m.cmdp
+	if p == nil || p.cmd.Name != "collect_resources" {
+		return
+	}
+	for _, r := range m.snap.Replicants {
+		for _, d := range r.Devices {
+			stock := m.snap.LocalInventory[d.Location]
+			if d.Code != p.target || len(stockRows(stock)) == 0 {
+				continue
+			}
+			want := stock
+			if parsed, err := commands.ParseResources(p.prefill["resources"]); err == nil && len(parsed) > 0 {
+				want = parsed
+			}
+			p.stock, p.load, p.free, p.row = stock, fitCargo(want, stock, d), -1, 0
+			if d.CargoCap > 0 {
+				p.free = d.CargoCap - d.CargoUsed
+			}
+			_ = p.focusArg()
+			return
+		}
+	}
+}
+
+// updateRows handles a key on the resource rows; false when the key is not theirs.
+func (p *cmdPopup) updateRows(k string) bool {
+	rows := stockRows(p.stock)
+	r := rows[clamp(p.row, len(rows))]
+	switch {
+	case k == "down" || k == "j":
+		p.row, p.typed = min(p.row+1, len(rows)-1), false
+	case k == "up" || k == "k":
+		p.row, p.typed = max(p.row-1, 0), false
+	case k == "left" || k == "h":
+		p.load[r], p.typed = max(p.load[r]-10, 0), false
+	case k == "right" || k == "l":
+		p.load[r], p.typed = min(p.load[r]+10, p.maxFor(r)), false
+	case len(k) == 1 && k[0] >= '0' && k[0] <= '9':
+		n := int(k[0] - '0')
+		if p.typed {
+			n += p.load[r] * 10
+		}
+		p.load[r], p.typed = min(n, p.maxFor(r)), true
+	case k == "backspace":
+		p.load[r], p.typed = p.load[r]/10, true
+	default:
+		return false
+	}
+	return true
 }
 
 type cmdSitesMsg struct {
@@ -288,6 +357,8 @@ func (p *cmdPopup) args() map[string]string {
 	for i, a := range p.cmd.Args {
 		if opts := p.options(i); opts != nil {
 			out[a.Name] = opts[p.choice[i]]
+		} else if p.rowsAt(i) {
+			out[a.Name] = amounts(p.load)
 		} else {
 			out[a.Name] = p.inputs[i].Value()
 		}
@@ -327,7 +398,9 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			p.pick = 0
 		case "enter":
 			if len(vis) > 0 {
-				return tea.Batch(p.pickEntry(vis[clamp(p.pick, len(vis))]), m.loadSites())
+				cmd := p.pickEntry(vis[clamp(p.pick, len(vis))])
+				m.setupStock()
+				return tea.Batch(cmd, m.loadSites())
 			}
 		default:
 			k = strings.ToLower(k)
@@ -337,6 +410,9 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 	case stageForm:
+		if p.rowsAt(p.focus) && p.updateRows(k) {
+			return nil
+		}
 		opts := p.options(p.focus)
 		switch {
 		case k == "tab" || k == "down":
@@ -359,7 +435,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			p.err, p.stage = "", stageReview
 			return m.startReview()
-		case opts == nil:
+		case opts == nil && !p.rowsAt(p.focus):
 			var cmd tea.Cmd
 			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
 			return cmd
@@ -517,10 +593,16 @@ func (m *Model) commandOverlay(h int) string {
 		hints = "type to filter · ↑/↓ choose · enter select · esc close"
 	case stageForm:
 		lines = append(lines, sBold.Render(p.cmd.Name)+"  "+sMuted.Render(p.cmd.Summary), "")
+		hints = "tab next field · ←/→ choose · enter continue · esc close"
 		for i, a := range p.cmd.Args {
 			label := sMuted.Render(fmt.Sprintf("%-16s", a.Name))
 			if i == p.focus {
 				label = sPrimary.Render(fmt.Sprintf("%-16s", a.Name))
+			}
+			if p.rowsAt(i) {
+				lines = append(lines, p.rowLines(label, i == p.focus)...)
+				hints = "↑/↓ resource · ←/→ 10 less/more · type an amount · enter continue · esc close"
+				continue
 			}
 			value := p.inputs[i].View()
 			if a.Kind == commands.Site && p.loadingSites {
@@ -532,10 +614,6 @@ func (m *Model) commandOverlay(h int) string {
 			}
 			lines = append(lines, label+value)
 		}
-		if p.hint != "" {
-			lines = append(lines, "", ansi.Wrap(sMuted.Render(p.hint), textW, " "))
-		}
-		hints = "tab next field · ←/→ choose · enter continue · esc close"
 	case stageReview:
 		req, _ := p.cmd.Build(p.target, p.args())
 		lines = append(lines,
@@ -591,4 +669,26 @@ func (m *Model) commandOverlay(h int) string {
 	}
 	body = append(body, footer...)
 	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel(title, strings.Join(body, "\n"), w, len(body)+2, true))
+}
+
+// rowLines draws collect_resources as one row per stocked resource, then the total against the free cargo.
+func (p *cmdPopup) rowLines(label string, focused bool) []string {
+	var out []string
+	total := 0
+	rows := stockRows(p.stock)
+	for j, r := range rows {
+		cursor := "  "
+		if focused && j == clamp(p.row, len(rows)) {
+			cursor = sSel.Render("▸ ")
+		}
+		out = append(out, label+cursor+sText.Render(fmt.Sprintf("%-11s ", r))+sMuted.Render("◂ ")+sText.Render(fmt.Sprintf("%4d", p.load[r]))+
+			sMuted.Render(fmt.Sprintf(" ▸  of %d here", p.stock[r])))
+		label = strings.Repeat(" ", 16)
+		total += p.load[r]
+	}
+	sum := fmt.Sprintf("total %d", total)
+	if p.free >= 0 {
+		sum += fmt.Sprintf(" · %d free", p.free)
+	}
+	return append(out, label+"  "+sMuted.Render(sum))
 }

@@ -1804,6 +1804,7 @@ func TestResolveFromMission(t *testing.T) {
 func TestBadAmountsAreRejectedInTheForm(t *testing.T) {
 	m, _, _ := missionSetup(t)
 	send(m, "a", "down", "enter")
+	m.cmdp.stock = nil // the typed path, as when no stock is known where the transport stands
 	m.cmdp.inputs[0].SetValue("250 gold")
 	send(m, "enter")
 	if m.cmdp.stage != stageForm || !strings.Contains(screen(m), "unknown resource") {
@@ -1926,19 +1927,48 @@ func TestRepairPicksTheMostDamagedDeviceFirst(t *testing.T) {
 	}
 }
 
-func TestCollectStartsWithTheStockThatFitsAndShowsWhatIsHere(t *testing.T) {
+func TestCollectChoosesAnAmountPerResourceStockedHere(t *testing.T) {
 	m, _ := commandModel(t)
 	bob := &m.snap.Replicants[0]
 	bob.Devices = append(slices.Clone(bob.Devices), game.Device{Code: "75A74A59", Type: "transport_drone", Location: "SOL-BELT-1",
 		Commands: []string{"collect_resources", "deposit_resources"}, Capacity: 1, CargoUsed: 30, CargoCap: 100})
 	m.snap.LocalInventory = map[string]map[string]int{"SOL-BELT-1": {"rares": 145, "structural": 20}}
 	send(m, "2", "enter", "j", "j", "j", "j", "a", "c", "o", "l", "l", "enter")
-	out := screen(m)
 	if got := m.cmdp.args()["resources"]; got != "20 structural, 50 rares" {
-		t.Fatalf("collect should start with the stock that fits the 70 free, got %q", got)
+		t.Fatalf("rows should start with the stock that fits the 70 free, got %q", got)
 	}
-	if !strings.Contains(out, "here 20 structural, 145 rares · cargo 30/100") {
-		t.Fatalf("the form should show the stock here and the hold:\n%s", out)
+	out := screen(m)
+	for _, want := range []string{"▸ structural  ◂   20 ▸  of 20 here", "  rares       ◂   50 ▸  of 145 here", "total 70 · 70 free"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	send(m, "down", "right")
+	if got := m.cmdp.args()["resources"]; got != "20 structural, 50 rares" {
+		t.Fatalf("→ must not pass the free cargo, got %q", got)
+	}
+	send(m, "left", "left")
+	if got := m.cmdp.args()["resources"]; got != "20 structural, 30 rares" {
+		t.Fatalf("← should take 10 each, got %q", got)
+	}
+	send(m, "4", "5")
+	if got := m.cmdp.args()["resources"]; got != "20 structural, 45 rares" {
+		t.Fatalf("digits should set the amount, got %q", got)
+	}
+	send(m, "up", "0", "enter")
+	if out := screen(m); !strings.Contains(out, `"rares":45`) || strings.Contains(out, "structural") {
+		t.Fatalf("the review should send only what was chosen:\n%s", out)
+	}
+}
+
+func TestCollectWithNoStockKnownKeepsTheTextField(t *testing.T) {
+	m, _ := commandModel(t)
+	bob := &m.snap.Replicants[0]
+	bob.Devices = append(slices.Clone(bob.Devices), game.Device{Code: "75A74A59", Type: "transport_drone", Location: "SOL-4",
+		Commands: []string{"collect_resources"}, CargoCap: 100})
+	send(m, "2", "enter", "j", "j", "j", "j", "a", "c", "o", "l", "l", "enter")
+	if out := screen(m); !strings.Contains(out, "250 conductive, 100 silicates") || strings.Contains(out, "of 0 here") {
+		t.Fatalf("with no stock here the field stays text with its hint:\n%s", out)
 	}
 }
 
