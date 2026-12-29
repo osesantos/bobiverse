@@ -307,14 +307,14 @@ func (m *Model) fleetView(h int) string {
 	for _, d := range r.Devices {
 		typeW = max(typeW, len(d.Type))
 	}
-	dev := []string{sMuted.Render(fmt.Sprintf("    %-9s %-*s %-6s  %-22s %-12s %-18s %s", "CODE", typeW, "TYPE", "", "LOCATION", "RESOURCE", "DIRECTIVE", "TASK"))}
+	dev := []string{sMuted.Render(fmt.Sprintf("    %-9s %-*s %-6s  %-22s %-10s %-12s %-18s %s", "CODE", typeW, "TYPE", "", "LOCATION", "HULL", "RESOURCE", "DIRECTIVE", "TASK"))}
 	for i, d := range r.Devices {
 		host := "      "
 		if d.Host {
 			host = sPrimary.Render("⬢ host")
 		}
-		row := fmt.Sprintf("%s %-9s %-*s %s  %-22s %s %s %s", activityGlyph(string(d.Activity)), d.Code, typeW, d.Type, host, d.Location,
-			sMuted.Render(fmt.Sprintf("%-12s", d.Resource)), m.directiveCell(d), m.taskCell(d.Task))
+		row := fmt.Sprintf("%s %-9s %-*s %s  %-22s %s %s %s %s", activityGlyph(string(d.Activity)), d.Code, typeW, d.Type, host, d.Location,
+			gaugeOrNA(d.Capacity, 5), sMuted.Render(fmt.Sprintf("%-12s", d.Resource)), m.directiveCell(d), m.taskCell(d.Task))
 		if m.fleetDev && i == clamp(m.devSel, len(r.Devices)) {
 			row = sSel.Render("▸ ") + row
 		} else {

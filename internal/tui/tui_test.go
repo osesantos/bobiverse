@@ -1031,7 +1031,7 @@ func TestFleetColumnsAlign(t *testing.T) {
 	send(m, "2")
 	var taskCols []int
 	for _, l := range strings.Split(screen(m), "\n") {
-		if i := strings.Index(l, "TASK"); i >= 0 && strings.Contains(l, "HULL") {
+		if i := strings.Index(l, "TASK"); i >= 0 && strings.Contains(l, "ENERGY") {
 			taskCols = append(taskCols, ansi.StringWidth(l[:i]))
 		}
 		if i := strings.Index(l, "T-"); i >= 0 && strings.Contains(l, "Riker") {
@@ -2129,5 +2129,16 @@ func TestFleetShowsTheActiveDirective(t *testing.T) {
 	send(m, "enter", "y", "esc")
 	if !strings.Contains(screen(m), "patrol") {
 		t.Fatal("a directive bobctl sent should show until a digest says otherwise")
+	}
+}
+
+func TestFleetShowsEachDevicesHull(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	r := &m.snap.Replicants[0]
+	r.Devices[1].Capacity = 0.42
+	send(m, "2", "enter")
+	out := screen(m)
+	if !strings.Contains(out, "HULL") || !strings.Contains(out, "42%") {
+		t.Fatalf("each device should show its hull:\n%s", out)
 	}
 }
