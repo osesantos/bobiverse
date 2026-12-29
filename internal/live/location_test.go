@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,5 +155,38 @@ func TestSiteResourcesFromEveryDocumentedShape(t *testing.T) {
 		if g := l.Sites[i]; g.Code != w.Code || g.Kind != w.Kind || !slices.Equal(g.Resources, w.Resources) {
 			t.Fatalf("site %d = %+v, want %+v", i, g, w)
 		}
+	}
+}
+
+func TestSalvageAmountsComeFromDiscoveryTimesPercentLeft(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.URL.Path+"?"+r.URL.RawQuery)
+		switch r.URL.Path {
+		case "/v1/locations/CORJORYX-1":
+			_, _ = w.Write([]byte(`{"location": "CORJORYX-1", "resource_sites": [
+				{"designation": "CORJORYX-1-SAL-1", "resources_remaining_pct": {"silicates": 50, "rares": 0}},
+				{"designation": "CORJORYX-1-SAL-2", "resources_remaining_pct": {"carbon": 100}}]}`))
+		case "/v1/events":
+			_, _ = w.Write([]byte(`{"events": [{"event": "salvage.discovered", "location": "CORJORYX-1",
+				"payload": {"designation": "CORJORYX-1-SAL-1", "resources": {"silicates": 120, "rares": 45}}}]}`))
+		}
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	f := New(&replicant.Client{BaseURL: srv.URL, HTTP: srv.Client()}, "tok", localstate.NewCache(t.TempDir(), clock), clock)
+	l, err := f.Location(context.Background(), "CORJORYX-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Sites[0].Resources; !slices.Equal(got, [][2]string{{"silicates", "60/120"}, {"rares", "0/45"}}) {
+		t.Fatalf("SAL-1 = %v", got)
+	}
+	if got := l.Sites[1].Resources; !slices.Equal(got, [][2]string{{"carbon", "100%"}}) {
+		t.Fatalf("a site without a discovery event keeps its percentage, got %v", got)
+	}
+	if len(calls) != 2 || !strings.Contains(calls[1], "event=salvage.discovered") {
+		t.Fatalf("calls = %v", calls)
 	}
 }

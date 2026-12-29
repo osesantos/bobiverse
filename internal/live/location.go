@@ -3,7 +3,10 @@ package live
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,7 +33,51 @@ func (f *Feed) Location(ctx context.Context, code string) (game.Location, error)
 	if err != nil && r.Location == "" && r.Planet == nil && r.Moon == nil && r.Belt == nil {
 		return game.Location{}, err
 	}
-	return locationFrom(code, r), err
+	loc := locationFrom(code, r)
+	if slices.ContainsFunc(loc.Sites, inPercent) {
+		ev, _ := fetch[eventsResp](ctx, f, "events/salvage", "/v1/events", url.Values{"event": {"salvage.discovered"}, "limit": {"100"}}, ttlSystem)
+		loc.Sites = withAmounts(loc.Sites, discovered(ev))
+	}
+	return loc, err
+}
+
+func inPercent(s game.Site) bool {
+	return slices.ContainsFunc(s.Resources, func(r [2]string) bool { return strings.HasSuffix(r[1], "%") })
+}
+
+// discovered reads each salvage site's starting amounts from salvage.discovered events.
+func discovered(ev eventsResp) map[string]map[string]float64 {
+	out := map[string]map[string]float64{}
+	for _, e := range ev.Events {
+		res, _ := e.Payload["resources"].(map[string]any)
+		code := str(e.Payload, "designation")
+		for k, v := range res {
+			if n, ok := v.(float64); ok && code != "" {
+				if out[code] == nil {
+					out[code] = map[string]float64{}
+				}
+				out[code][k] = n
+			}
+		}
+	}
+	return out
+}
+
+// withAmounts turns "50%" into "60/120" (left/start) for sites whose starting amounts are known.
+// ponytail: assumes the API's percentage is of the discovered amount; close to the unit since the % is rounded.
+func withAmounts(sites []game.Site, start map[string]map[string]float64) []game.Site {
+	out := slices.Clone(sites)
+	for i, s := range out {
+		res := slices.Clone(s.Resources)
+		for j, r := range res {
+			pct, err := strconv.ParseFloat(strings.TrimSuffix(r[1], "%"), 64)
+			if n, ok := start[s.Code][r[0]]; ok && err == nil && strings.HasSuffix(r[1], "%") {
+				res[j][1] = fmt.Sprintf("%.0f/%.0f", math.Round(n*pct/100), n)
+			}
+		}
+		out[i].Resources = res
+	}
+	return out
 }
 
 func locationFrom(code string, r locationResp) game.Location {

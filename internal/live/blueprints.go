@@ -44,7 +44,7 @@ var invalidations = map[string]func(e game.Event) []string{
 	"search.completed":         systemAndPlace,
 	"event.discovered":         missionsAt,
 	"event.completed":          missionsAt,
-	"salvage.discovered":       systemAndPlace,
+	"salvage.discovered":       func(e game.Event) []string { return append(systemAndPlace(e), "events/salvage") },
 	"travel.arrived":           place,
 	"device.deployed":          place,
 	"device.stowed":            place,
