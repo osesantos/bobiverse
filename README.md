@@ -121,7 +121,8 @@ On STARMAP, `enter` opens the selected star's SYSTEM view. `esc` goes back.
 - 🔭 `←`/`→` picks a body. Its panel shows type, distance, moons, salvage and belt resources as gauges. The system panel shows the star, habitable zone, entry point, life, mining bonus, stations and shops.
 - ▲ marks your replicants; dots under a planet are its moons.
 - 🚀 `a` on a body offers travel there for **every unit that can travel**: each replicant's vessel and every device whose `available_commands` include `travel`, units in this system first. Type part of a name or code to filter. The destination is filled in and the dry run runs first. Scan is offered too when the system is unscanned.
-- 💾 Data comes from `GET /v1/locations/{STAR}`, cached 10 minutes. A scan clears that entry, and its result offers `v` to open the map.
+- 🪨 Rest on a body for half a second and its details are read from `GET /v1/locations/{body}`: physical facts (gravity, temperature, atmosphere, water, orbit), life, tags, belt scarcity, moons, resource sites, your devices there, the stock at that location, and any ★ mission. Passing a body costs nothing.
+- 💾 Systems and bodies are cached for 10 minutes. New events clear exactly what they change (a scan or a found event clears the system and that body; arrivals, deploys and mining clear the body), and an open SYSTEM view re-reads every 15 s, so results show up by themselves. `r` forces a fresh read. A scan result offers `v` to open the map.
 
 ## Blueprints
 

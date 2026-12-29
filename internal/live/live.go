@@ -369,7 +369,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	keep(err)
 	for _, e := range ev.Events {
 		s.Events = append(s.Events, game.Event{
-			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode, Star: e.Star,
+			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode, Star: e.Star, Location: e.Location,
 			Summary: eventSummary(e.Event, e.Payload), Detail: eventDetail(e.Event, e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, withoutMission(e.Payload)), Mission: mission(e.Payload),
 			MessageID: messageID(e.Payload),
 			CreatedAt: parseTime(e.CreatedAt),

@@ -27,6 +27,71 @@ type systemView struct {
 	loading bool
 	err     string
 	body    int
+
+	locs     map[string]game.Location // body details already read, by designation
+	locErr   map[string]string
+	fetching string // designation being read, "" when idle
+	bodyAt   int    // frame when the cursor arrived on the body
+}
+
+// LocationSource is implemented by feeds that can describe one body.
+type LocationSource interface {
+	Location(ctx context.Context, code string) (game.Location, error)
+}
+
+// locationRest is how long the cursor must stay on a body before its details are read, so passing costs nothing.
+const locationRest = 2 // ticks, 0.5 s
+
+type locationLoadedMsg struct {
+	code string
+	loc  game.Location
+	err  error
+}
+
+// maybeReadLocation reads the selected body's details once the cursor has rested on it.
+func (m *Model) maybeReadLocation() tea.Cmd {
+	v := m.sysv
+	if v == nil || v.loading || v.fetching != "" || len(v.sys.Bodies) == 0 || m.frame-v.bodyAt < locationRest {
+		return nil
+	}
+	code := v.sys.Bodies[v.body].Designation
+	src, ok := m.feed.(LocationSource)
+	if _, done := v.locs[code]; done || !ok || v.locErr[code] != "" {
+		return nil
+	}
+	v.fetching = code
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		loc, err := src.Location(ctx, code)
+		return locationLoadedMsg{code: code, loc: loc, err: err}
+	}
+}
+
+func (m *Model) locationLoaded(msg locationLoadedMsg) {
+	v := m.sysv
+	if v == nil {
+		return
+	}
+	v.fetching = ""
+	if msg.err != nil {
+		v.locErr[msg.code] = msg.err.Error()
+		return
+	}
+	v.locs[msg.code] = msg.loc
+}
+
+// openMission shows the selected body's mission in the TRANSMISSION popup.
+func (m *Model) openMission() {
+	v := m.sysv
+	if len(v.sys.Bodies) == 0 {
+		return
+	}
+	code := v.sys.Bodies[v.body].Designation
+	if l, ok := v.locs[code]; ok && l.Mission != nil {
+		m.msg = &messageView{ev: game.Event{ID: l.Mission.Designation, Name: "location event", Category: "event",
+			Location: code, Fields: [][2]string{{"location", code}}, Mission: l.Mission, CreatedAt: m.now}}
+	}
 }
 
 type systemLoadedMsg struct {
@@ -40,7 +105,7 @@ type systemLoadedMsg struct {
 const systemReloadEvery = 60 // ticks, 15 s
 
 func (m *Model) openSystem(star string) tea.Cmd {
-	m.tab, m.sysv = tabStarmap, &systemView{star: star, loading: true}
+	m.tab, m.sysv = tabStarmap, &systemView{star: star, loading: true, locs: map[string]game.Location{}, locErr: map[string]string{}, bodyAt: m.frame}
 	return m.readSystem()
 }
 
@@ -83,13 +148,20 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 	case "esc":
 		m.sysv = nil
 	case "left", "h", "k", "up":
-		v.body = clamp(v.body-1, len(v.sys.Bodies))
+		v.body, v.bodyAt = clamp(v.body-1, len(v.sys.Bodies)), m.frame
 	case "right", "l", "j", "down":
-		v.body = clamp(v.body+1, len(v.sys.Bodies))
+		v.body, v.bodyAt = clamp(v.body+1, len(v.sys.Bodies)), m.frame
+	case "enter":
+		m.openMission()
 	case "r":
-		if inv, ok := m.feed.(Invalidator); ok {
-			inv.Invalidate("systems/" + v.star)
+		keys := []string{"systems/" + v.star}
+		if len(v.sys.Bodies) > 0 {
+			keys = append(keys, "locations/"+v.sys.Bodies[v.body].Designation)
 		}
+		if inv, ok := m.feed.(Invalidator); ok {
+			inv.Invalidate(keys...)
+		}
+		v.locs, v.locErr, v.bodyAt = map[string]game.Location{}, map[string]string{}, m.frame
 		return m.readSystem()
 	case "a":
 		return m.systemCommands()
@@ -336,8 +408,10 @@ func (m *Model) bodyDetail() string {
 		lines = append(lines,
 			sMuted.Render("habitable ")+yes(b.Habitable, "✓ in the habitable zone", "no"),
 			sMuted.Render("scanned   ")+yes(b.Scanned, "✓", "not yet — survey it with a drone"),
-			sMuted.Render("moons     ")+sText.Render(fmt.Sprint(b.Moons)),
 		)
+		if len(m.sysv.locs[b.Designation].Moons) == 0 {
+			lines = append(lines, sMuted.Render("moons     ")+sText.Render(fmt.Sprint(b.Moons)))
+		}
 		if b.Salvage > 0 {
 			lines = append(lines, sMuted.Render("salvage   ")+sWarn.Render(fmt.Sprintf("%d site(s)", b.Salvage)))
 		}
@@ -354,7 +428,7 @@ func (m *Model) bodyDetail() string {
 	if here := m.replicantsAt(b.Designation); len(here) > 0 {
 		lines = append(lines, "", sInfo.Render("▲ "+strings.Join(here, ", ")+" here"))
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(append(lines, m.locationLines(b)...), "\n")
 }
 
 func (m *Model) systemSummary() string {
@@ -415,4 +489,77 @@ func (m *Model) systemScreen(h int) string {
 	return lipgloss.JoinVertical(lipgloss.Left, map_, lipgloss.JoinHorizontal(lipgloss.Top,
 		panel(body, m.bodyDetail(), half, h-orreryH, false),
 		panel("SYSTEM", m.systemSummary(), m.w-half, h-orreryH, false)))
+}
+
+// locationLines adds what GET /v1/locations/{body} knows: facts, life, scarcity, moons, sites, mission, devices and stock.
+func (m *Model) locationLines(b game.Body) []string {
+	v := m.sysv
+	code := b.Designation
+	l, ok := v.locs[code]
+	switch {
+	case v.locErr[code] != "":
+		return []string{"", sMuted.Render("details unavailable: " + v.locErr[code])}
+	case !ok && v.fetching == code:
+		return []string{"", sInfo.Render("◐ reading details…")}
+	case !ok:
+		return nil
+	}
+	w := m.w/2 - 6
+	row := func(label, value string) string { return sMuted.Render(fmt.Sprintf("%-10s ", label)) + value }
+	lines := []string{""}
+	for _, f := range l.Facts {
+		if f[0] == "kind" && f[1] == strings.ReplaceAll(b.Type, "_", " ") {
+			continue // already on the type row
+		}
+		lines = append(lines, row(f[0], sText.Render(f[1])))
+	}
+	if l.LifeStage != "" {
+		life := sMuted.Render(l.LifeStage)
+		if l.LifeStage != "none" {
+			life = sGood.Render(l.LifeStage)
+		}
+		lines = append(lines, row("life", life))
+	}
+	lines = append(lines, listRows("tags", l.Tags, func(s string) string { return sText.Render(s) }, w)...)
+	if len(l.Scarcity) > 0 {
+		lines = append(lines, "", sMuted.Render("scarcity · scarce → rich"))
+		for _, r := range l.Scarcity {
+			lines = append(lines, fmt.Sprintf("%-11s %s", r[0], scarcityBars(r[1])))
+		}
+	}
+	moons := make([]string, len(l.Moons))
+	for i, mn := range l.Moons {
+		moons[i] = mn.Designation + " " + mn.Type
+	}
+	lines = append(lines, listRows("moons", moons, func(s string) string { return sText.Render(s) }, w)...)
+	lines = append(lines, listRows("sites", l.Sites, func(s string) string { return sText.Render(s) }, w)...)
+	if mi := l.Mission; mi != nil {
+		lines = append(lines, "", sPrimary.Render("★ "+mi.Title)+sMuted.Render(fmt.Sprintf("  tier %d · enter for the mission", mi.Tier)))
+	}
+	if len(l.Devices) > 0 {
+		lines = append(lines, "")
+		for i, d := range l.Devices {
+			label := ""
+			if i == 0 {
+				label = "here"
+			}
+			lines = append(lines, row(label, sText.Render(d.Type+" "+d.Code)+sMuted.Render(" · "+d.Status)))
+		}
+	}
+	var stock []string
+	for _, res := range resourceOrder(l.Stock) {
+		if n := l.Stock[res]; n > 0 {
+			stock = append(stock, fmt.Sprintf("%s %d", res, n))
+		}
+	}
+	return append(lines, listRows("stock", stock, func(s string) string { return sText.Render(s) }, w)...)
+}
+
+// scarcityBars draws the belt scarcity scale, scarce → rich, like resource levels.
+func scarcityBars(level string) string {
+	n, known := map[string]int{"scarce": 1, "low": 2, "moderate": 3, "high": 4, "rich": 5}[level]
+	if !known {
+		return sMuted.Render(level)
+	}
+	return levelStyle(float64(n)/5).Render(strings.Repeat("▰", n)) + sMuted.Render(strings.Repeat("▱", 5-n)+" "+level)
 }

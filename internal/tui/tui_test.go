@@ -101,10 +101,10 @@ func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error)
 
 // drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
 func drain(m *Model, cmd tea.Cmd) {
-	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && m.sysv.loading) || (m.devp != nil && m.devp.loading)) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && (m.sysv.loading || m.sysv.fetching != "")) || (m.devp != nil && m.devp.loading)) {
 		msg := cmd()
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg, deviceLogsMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -860,6 +860,10 @@ func (f *invalidatingFeed) DeviceLogs(ctx context.Context, code string) ([]game.
 	return f.Feed.(DeviceLogSource).DeviceLogs(ctx, code)
 }
 
+func (f *invalidatingFeed) Location(ctx context.Context, code string) (game.Location, error) {
+	return f.Feed.(LocationSource).Location(ctx, code)
+}
+
 func (f *invalidatingFeed) System(ctx context.Context, star string) (game.System, error) {
 	return f.Feed.(SystemSource).System(ctx, star)
 }
@@ -1583,5 +1587,84 @@ func tryRun(cmd tea.Cmd) (tea.Msg, bool) {
 		return msg, !isTick
 	case <-time.After(100 * time.Millisecond):
 		return nil, false
+	}
+}
+
+// countingLocations counts body reads on top of the mock.
+type countingLocations struct {
+	*invalidatingFeed
+	reads []string
+}
+
+func (c *countingLocations) Location(ctx context.Context, code string) (game.Location, error) {
+	c.reads = append(c.reads, code)
+	return c.invalidatingFeed.Location(ctx, code)
+}
+
+// rest advances the clock tick by tick and runs any location read the tick asks for.
+func rest(m *Model, ticks int) {
+	for range ticks {
+		m.frame++
+		if cmd := m.maybeReadLocation(); cmd != nil {
+			m.Update(cmd())
+		}
+	}
+}
+
+func TestBodyDetailsAreReadOnlyWhereTheCursorRests(t *testing.T) {
+	m, inv := commandModel(t)
+	c := &countingLocations{invalidatingFeed: inv}
+	m.feed = c
+	send(m, "3", "enter")
+	for range 3 {
+		send(m, "right")
+		rest(m, locationRest-1) // the app ticks while you move; moving faster than the rest time reads nothing
+	}
+	if len(c.reads) != 0 {
+		t.Fatalf("passing bodies must not read them, got %v", c.reads)
+	}
+	rest(m, locationRest)
+	body := m.sysv.sys.Bodies[3]
+	if len(c.reads) != 1 || c.reads[0] != body.Designation {
+		t.Fatalf("resting should read only the body under the cursor, got %v", c.reads)
+	}
+	rest(m, 10)
+	if len(c.reads) != 1 {
+		t.Fatal("a body already read must not be read again")
+	}
+	out := screen(m)
+	if body.Kind == game.Planet && (!strings.Contains(out, "gravity") || !strings.Contains(out, "0.94 g")) {
+		t.Fatal("planet facts should show once read")
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m.Update(cmd())
+	if !slices.Contains(inv.keys, "locations/"+body.Designation) {
+		t.Fatalf("r should drop the cached body details, keys = %v", inv.keys)
+	}
+}
+
+func TestBeltShowsScarcityAndPlanetShowsMoons(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "3", "enter")
+	for i, b := range m.sysv.sys.Bodies {
+		if b.Kind == game.Belt {
+			m.sysv.body = i
+		}
+	}
+	m.sysv.bodyAt = m.frame
+	rest(m, locationRest)
+	if out := screen(m); !strings.Contains(out, "scarcity · scarce → rich") || !strings.Contains(out, "rich") {
+		t.Fatal("a belt should show its scarcity scale")
+	}
+	for i, b := range m.sysv.sys.Bodies {
+		if b.Kind == game.Planet && b.Moons > 0 {
+			m.sysv.body = i
+			break
+		}
+	}
+	m.sysv.bodyAt = m.frame
+	rest(m, locationRest)
+	if out := strings.ReplaceAll(screen(m), "\u00a0", " "); !strings.Contains(out, "moons") || !strings.Contains(out, "-1 rocky") {
+		t.Fatal("a planet with moons should list them")
 	}
 }

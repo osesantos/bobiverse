@@ -39,19 +39,37 @@ func blueprints(r blueprintsResp) []game.Blueprint {
 
 // invalidations names the cached data each event changes; results of slow work (scans, searches) land as events.
 var invalidations = map[string]func(e game.Event) []string{
-	"blueprint.unlocked": func(game.Event) []string { return []string{"blueprints"} },
-	"scan.completed":     systemOf,
-	"search.completed":   systemOf,
-	"event.discovered":   systemOf,
-	"event.completed":    systemOf,
-	"salvage.discovered": systemOf,
+	"blueprint.unlocked":       func(game.Event) []string { return []string{"blueprints"} },
+	"scan.completed":           systemAndPlace,
+	"search.completed":         systemAndPlace,
+	"event.discovered":         systemAndPlace,
+	"event.completed":          systemAndPlace,
+	"salvage.discovered":       systemAndPlace,
+	"travel.arrived":           place,
+	"device.deployed":          place,
+	"device.stowed":            place,
+	"mining.started":           place,
+	"mining.stopped":           place,
+	"mining.resource_depleted": place,
+	"site.depleted":            place,
+	"transport.delivered":      place,
+	"transport.collected":      place,
 }
 
-func systemOf(e game.Event) []string {
-	if e.Star == "" {
+// place drops the details of the location an event happened at: devices, stock and sites there change.
+func place(e game.Event) []string {
+	if e.Location == "" {
 		return nil
 	}
-	return []string{"systems/" + e.Star}
+	return []string{"locations/" + e.Location}
+}
+
+// systemAndPlace also drops the whole system, for results that change what the system map shows.
+func systemAndPlace(e game.Event) []string {
+	if e.Star == "" {
+		return place(e)
+	}
+	return append(place(e), "systems/"+e.Star)
 }
 
 // watchEvents drops cached data for events that are new since the last refresh.

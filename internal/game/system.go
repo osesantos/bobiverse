@@ -42,3 +42,25 @@ type Body struct {
 	Resources   [][2]string // resource and its level, in a stable order
 	Salvage     int
 }
+
+// Location is what GET /v1/locations/{code} adds for one body: physical facts, life, moons, resource sites,
+// your devices and stock there, and any mission. Facts are already labelled for display, in order.
+type Location struct {
+	Code      string
+	Facts     [][2]string
+	Tags      []string
+	LifeStage string
+	Scarcity  [][2]string // belts: resource and scarcity, scarce → rich
+	Density   string
+	Moons     []Moon
+	Sites     []string
+	Devices   []Device
+	Stock     map[string]int
+	Mission   *Mission
+}
+
+type Moon struct {
+	Designation string
+	Type        string
+	Scanned     bool
+}
