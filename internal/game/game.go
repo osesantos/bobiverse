@@ -119,13 +119,30 @@ type Objective struct {
 	Done  bool
 }
 
+// Blueprint is a device the account knows how to print; Cost is per resource.
+type Blueprint struct {
+	DeviceType  string
+	Short       string
+	Description string
+	Features    []string
+	Directives  []string
+	PrintTime   time.Duration
+	Cost        map[string]int
+	Cargo       int
+	Stow        int
+	Attach      int
+}
+
 // Snapshot is everything a client needs to draw one frame.
 type Snapshot struct {
 	Account    string
 	Replicants []Replicant
 	Inventory  map[string]int
-	Stars      []Star
-	Events     []Event
-	Objectives []Objective
-	Sync       Sync
+	// LocalInventory is resources per location; printing draws only on the printer's location.
+	LocalInventory map[string]map[string]int
+	Blueprints     []Blueprint
+	Stars          []Star
+	Events         []Event
+	Objectives     []Objective
+	Sync           Sync
 }

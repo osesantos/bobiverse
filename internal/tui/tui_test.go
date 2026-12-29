@@ -1192,3 +1192,69 @@ func TestLogRefreshInvalidatesCache(t *testing.T) {
 		t.Fatalf("r should drop the cached log, keys = %v", feed.keys)
 	}
 }
+
+func TestCommsColumnsAlignWithoutDevice(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Events = []game.Event{
+		{ID: "1", Name: "experience.gained", Category: "experience", Summary: "SUMMARY-A", CreatedAt: t0},
+		{ID: "2", Name: "mining.started", Category: "mining", DeviceCode: "8DADB435", Summary: "SUMMARY-B", CreatedAt: t0},
+	}
+	send(m, "4")
+	var cols []int
+	for _, l := range strings.Split(screen(m), "\n") {
+		if i := strings.Index(l, "SUMMARY-"); i >= 0 && strings.Contains(l, "●") {
+			cols = append(cols, ansi.StringWidth(l[:i]))
+		}
+	}
+	if len(cols) != 2 || cols[0] != cols[1] {
+		t.Fatalf("summaries should start in the same column with or without a device, got %v", cols)
+	}
+}
+
+func TestBlueprintsShowAffordabilityAtLocation(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "6")
+	out := screen(m)
+	if !strings.Contains(out, "BLUEPRINTS · 8 known") || !strings.Contains(out, "Cost at SOL-BELT-1") {
+		t.Fatal("blueprints tab should list the starter set and cost them at Bob-1's location")
+	}
+	for i, b := range m.snap.Blueprints {
+		if b.DeviceType == "mining_drone" {
+			m.bpSel = i
+		}
+	}
+	if out := screen(m); !strings.Contains(out, "ready to print here") || !strings.Contains(out, "▸ mining_drone") {
+		t.Fatal("Bob-1's belt has enough for a mining drone")
+	}
+	m.bpSel = 0
+	if out := screen(m); !strings.Contains(out, "AUTOFACTORY") || !strings.Contains(out, "short") || !strings.Contains(out, "not enough resources") {
+		t.Fatal("an autofactory should be short")
+	}
+	send(m, "]")
+	if !strings.Contains(screen(m), "Cost at EPSILON-ERIDANI-OORT") {
+		t.Fatal("] should cost against the next replicant's location")
+	}
+}
+
+func TestShortfall(t *testing.T) {
+	got := shortfall(map[string]int{"carbon": 25, "structural": 100}, map[string]int{"carbon": 30, "structural": 40})
+	if len(got) != 1 || got["structural"] != 60 {
+		t.Fatalf("shortfall = %v", got)
+	}
+	if printDuration(100*time.Second) != "1m 40s" || printDuration(80*time.Minute) != "1h 20m" || printDuration(4*time.Hour) != "4h" {
+		t.Fatal("print durations should read like the docs")
+	}
+}
+
+func TestPrintFromBlueprintIsPrefilled(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "6", "j", "a")
+	if m.cmdp == nil || m.cmdp.stage != stageForm || m.cmdp.args()["device_type"] != m.snap.Blueprints[1].DeviceType {
+		t.Fatal("a should open print with the blueprint filled in")
+	}
+	send(m, "enter", "y")
+	p := stub(m).posts
+	if len(p) != 1 || p[0].path != "/v1/replicants/57F0F6C8/print" || p[0].body["device_type"] != "compute_core" {
+		t.Fatalf("posts = %+v", p)
+	}
+}

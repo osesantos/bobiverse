@@ -182,5 +182,7 @@ func (f *Feed) clone() game.Snapshot {
 	s.Stars = slices.Clone(s.Stars)
 	s.Events = slices.Clone(s.Events)
 	s.Objectives = slices.Clone(s.Objectives)
+	s.LocalInventory = map[string]map[string]int{"SOL-BELT-1": s.Inventory}
+	s.Blueprints = starterBlueprints
 	return s
 }

@@ -66,10 +66,11 @@ const (
 	tabStarmap
 	tabComms
 	tabUplink
+	tabBlueprints
 	tabCount
 )
 
-var tabNames = [tabCount]string{"BRIDGE", "FLEET", "STARMAP", "COMMS", "UPLINK"}
+var tabNames = [tabCount]string{"BRIDGE", "FLEET", "STARMAP", "COMMS", "UPLINK", "BLUEPRINTS"}
 
 var commsFilters = []string{"all", "system", "travel", "mining", "print", "scan", "multiplayer", "experience"}
 
@@ -109,6 +110,7 @@ type Model struct {
 	cmdp           *cmdPopup
 	sysv           *systemView
 	devp           *devicePopup
+	bpSel          int
 	fleetDev       bool
 	devSel         int
 	readIDs        []string
@@ -229,7 +231,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.updateCommand(msg)
 		}
 		if m.sysv != nil && m.tab == tabStarmap {
-			if k := msg.String(); !strings.ContainsAny(k, "12345") || len(k) != 1 {
+			if k := msg.String(); !strings.ContainsAny(k, "123456") || len(k) != 1 {
 				return m, m.updateSystem(k)
 			}
 		}
@@ -262,6 +264,18 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 		}
 		return nil
 	}
+	if m.tab == tabBlueprints {
+		switch k {
+		case "a", "enter":
+			return m.printBlueprint()
+		case "[":
+			m.sel = clamp(m.sel-1, len(m.snap.Replicants))
+			return nil
+		case "]":
+			m.sel = clamp(m.sel+1, len(m.snap.Replicants))
+			return nil
+		}
+	}
 	if m.tab == tabStarmap && k == "enter" {
 		if stars := visitedStars(m.snap); len(stars) > 0 {
 			return m.openSystem(stars[clamp(m.starSel, len(stars))].Designation)
@@ -292,7 +306,7 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 		m.tab, m.fleetDev = (m.tab+1)%tabCount, false
 	case "shift+tab", "h", "left":
 		m.tab, m.fleetDev = (m.tab+tabCount-1)%tabCount, false
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6":
 		m.tab = tab(k[0] - '1')
 		m.fleetDev = false
 	case "j", "down":
@@ -339,6 +353,8 @@ func (m *Model) move(d int) {
 		m.sel, m.devSel = clamp(m.sel+d, len(m.snap.Replicants)), 0
 	case tabBridge:
 		m.sel = clamp(m.sel+d, len(m.snap.Replicants))
+	case tabBlueprints:
+		m.bpSel = clamp(m.bpSel+d, len(m.snap.Blueprints))
 	case tabStarmap:
 		m.starSel = clamp(m.starSel+d, len(visitedStars(m.snap)))
 	case tabComms:

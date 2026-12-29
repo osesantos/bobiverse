@@ -31,7 +31,9 @@ var fixtures = map[string]string{
 		{"id":"1-0","category":"mining","event":"mining.started","device_code":"A1B2C3D4","payload":{"resource_type":"carbon","site":"SOL-BELT-1-SITE-3"},"created_at":"2026-12-28T11:00:00Z"},
 		{"id":"2-0","category":"travel","event":"travel.departed","device_code":"F54FA154","payload":{"destination":"SOL-BELT-1"},"created_at":"2026-12-28T12:00:00.123456"}]}`,
 	"/v1/replicants/57F0F6C8/stars": `{"stars":[{"designation":"SOL","explored":false,"position":{"x":0,"y":0,"z":0}},{"designation":"PORRAMA","explored":true,"position":{"x":10,"y":-5,"z":2}}]}`,
-	"/v1/tutorials":                 `{"tutorials":[{"name":"Exploration","order":2,"completed":false},{"name":"Bootstrap","order":1,"completed":true}]}`,
+	"/v1/blueprints": `{"blueprints":[{"device_type":"survey_drone","print_time":300,"resources":{"carbon":10,"conductive":30},"features":["cruise","survey","stow"]},
+		{"device_type":"mining_drone","short_description":"Mines a belt.","print_time":600,"resources":{"carbon":25,"structural":100},"cargo_capacity":0}]}`,
+	"/v1/tutorials": `{"tutorials":[{"name":"Exploration","order":2,"completed":false},{"name":"Bootstrap","order":1,"completed":true}]}`,
 }
 
 type fakeAPI struct {
@@ -103,7 +105,13 @@ func TestMapsAPIIntoSnapshot(t *testing.T) {
 	if s.Inventory["carbon"] != 30 || s.Inventory["structural"] != 100 {
 		t.Fatalf("inventory = %v", s.Inventory)
 	}
-	if s.Events[0].ID != "2-0" || !strings.Contains(s.Events[1].Summary, "resource_type=carbon") || !slices.Contains(s.Events[1].Fields, [2]string{"site", "SOL-BELT-1-SITE-3"}) {
+	if s.LocalInventory["SOL-BELT-1"]["carbon"] != 25 || s.LocalInventory["SOL-4"]["carbon"] != 5 {
+		t.Fatalf("local inventory = %v", s.LocalInventory)
+	}
+	if len(s.Blueprints) != 2 || s.Blueprints[0].DeviceType != "mining_drone" || s.Blueprints[0].PrintTime != 10*time.Minute || s.Blueprints[0].Cost["structural"] != 100 {
+		t.Fatalf("blueprints should map and sort by name: %+v", s.Blueprints)
+	}
+	if s.Events[0].ID != "2-0" || s.Events[1].Summary != "mining carbon at SOL-BELT-1-SITE-3" || !slices.Contains(s.Events[1].Fields, [2]string{"site", "SOL-BELT-1-SITE-3"}) {
 		t.Fatalf("events = %+v", s.Events)
 	}
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
@@ -127,8 +135,8 @@ func TestCacheAvoidsCallsWithinTTL(t *testing.T) {
 	withBudget(f, &now)
 	f.Refresh(context.Background())
 	first := api.calls.Load()
-	if first != 7 {
-		t.Fatalf("first refresh made %d calls, want 7", first)
+	if first != 8 {
+		t.Fatalf("first refresh made %d calls, want 8", first)
 	}
 	now = now.Add(5 * time.Second)
 	f.Refresh(context.Background())
@@ -141,7 +149,7 @@ func TestCacheAvoidsCallsWithinTTL(t *testing.T) {
 		t.Fatalf("after 25s want only replicant and events refetched, got %d calls", extra)
 	}
 	s := f.Snapshot(now)
-	if s.Sync.CacheHits == 0 || s.Sync.APICalls != 9 || s.Sync.RateUsed != 9 {
+	if s.Sync.CacheHits == 0 || s.Sync.APICalls != 10 || s.Sync.RateUsed != 10 {
 		t.Fatalf("sync = %+v", s.Sync)
 	}
 }
@@ -289,5 +297,53 @@ func TestInvalidateRefetchesOnlyThoseKeys(t *testing.T) {
 	case <-f.poke:
 	default:
 		t.Fatal("Invalidate should wake the refresh loop")
+	}
+}
+
+func TestEventSentences(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		p    map[string]any
+		want string
+	}{
+		{"experience.gained", map[string]any{"amount": 100.0, "source": "achievement"}, "+100 XP from achievement"},
+		{"mining.started", map[string]any{"resource_type": "carbon", "site": "CORJORYX-BELT-1-SITE-0", "salvage_type": ""}, "mining carbon at CORJORYX-BELT-1-SITE-0"},
+		{"device.deployed", map[string]any{"deployed_from": "36D4711F"}, "deployed from 36D4711F"},
+		{"travel.departed", map[string]any{"travel_type": "surge_hop", "destination": "CORJORYX-BELT-1"}, "surge hop to CORJORYX-BELT-1"},
+		{"travel.arrived", map[string]any{"destination": "CORJORYX-BELT-1", "origin": "CORJORYX-KUIPER"}, "arrived at CORJORYX-BELT-1 from CORJORYX-KUIPER"},
+		{"blueprint.unlocked", map[string]any{"device_type": "ami_controller", "source": "achievement", "description": "Life inside a belt…", "components": ""}, "ami_controller blueprint unlocked (achievement)"},
+		{"travel.departed", map[string]any{"destination": "X"}, "destination=X"},
+		{"weird.event", map[string]any{"a": "", "b": "2"}, "b=2"},
+	} {
+		if got := eventSummary(c.name, c.p); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	if d := detail(map[string]any{"device_type": "ami_controller", "description": "Life inside a belt…"}); d != "Life inside a belt…" {
+		t.Errorf("description is prose and belongs in the detail, got %q", d)
+	}
+	if f := fields("", "", "", map[string]any{"components": "", "source": "achievement"}); len(f) != 1 {
+		t.Errorf("empty values should be skipped in fields, got %v", f)
+	}
+}
+
+func TestNewUnlockDropsCachedBlueprints(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	f := newFeed(t, newFakeAPI(t), &now)
+	_ = f.cache.Put("blueprints", blueprintsResp{}, time.Hour)
+	unlock := func(id string) []game.Event { return []game.Event{{ID: id, Name: "blueprint.unlocked"}} }
+
+	f.watchUnlocks(unlock("1-0"))
+	var b blueprintsResp
+	if _, ok, _ := f.cache.Get("blueprints", &b); !ok {
+		t.Fatal("the first unlock seen at startup must not drop the cache")
+	}
+	f.watchUnlocks(unlock("1-0"))
+	if _, ok, _ := f.cache.Get("blueprints", &b); !ok {
+		t.Fatal("the same unlock again must not drop the cache")
+	}
+	f.watchUnlocks(append(unlock("2-0"), unlock("1-0")...))
+	if _, ok, _ := f.cache.Get("blueprints", &b); ok {
+		t.Fatal("a newer unlock should drop the cached blueprints")
 	}
 }

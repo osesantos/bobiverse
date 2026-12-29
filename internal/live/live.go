@@ -58,6 +58,8 @@ type Feed struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	poke   chan struct{}
+
+	lastUnlock string // newest blueprint.unlocked event seen; a newer one drops the cached blueprints
 }
 
 // New returns a feed that starts fetching on the first Snapshot call.
@@ -238,7 +240,8 @@ type deviceResp struct {
 
 type inventoryResp struct {
 	Locations []struct {
-		Items []struct {
+		Location string `json:"location"`
+		Items    []struct {
 			Resource string `json:"resource_type"`
 			Quantity int    `json:"quantity"`
 		} `json:"items"`
@@ -352,10 +355,14 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 
 	inv, err := fetch[inventoryResp](ctx, f, "inventory", "/v1/inventory", nil, ttlInventory)
 	keep(err)
-	s.Inventory = map[string]int{}
+	s.Inventory, s.LocalInventory = map[string]int{}, map[string]map[string]int{}
 	for _, l := range inv.Locations {
+		if s.LocalInventory[l.Location] == nil {
+			s.LocalInventory[l.Location] = map[string]int{}
+		}
 		for _, it := range l.Items {
 			s.Inventory[it.Resource] += it.Quantity
+			s.LocalInventory[l.Location][it.Resource] += it.Quantity
 		}
 	}
 
@@ -364,7 +371,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	for _, e := range ev.Events {
 		s.Events = append(s.Events, game.Event{
 			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode,
-			Summary: summary(e.Payload), Detail: detail(e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, e.Payload),
+			Summary: eventSummary(e.Event, e.Payload), Detail: detail(e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, e.Payload),
 			MessageID: messageID(e.Payload),
 			CreatedAt: parseTime(e.CreatedAt),
 		})
@@ -373,6 +380,10 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	if len(s.Events) > 0 {
 		s.Sync.StreamCursor, s.Sync.EventsSeen = s.Events[0].ID, len(s.Events)
 	}
+	f.watchUnlocks(s.Events)
+	bp, err := fetch[blueprintsResp](ctx, f, "blueprints", "/v1/blueprints", nil, ttlBlueprints)
+	keep(err)
+	s.Blueprints = blueprints(bp)
 
 	if len(me.Replicants) > 0 {
 		code := me.Replicants[0].Code
@@ -451,7 +462,7 @@ func normalise(v float64) float64 {
 // Text fields carry prose; headings are shown before bodies.
 var (
 	headingFields = []string{"title", "subject"}
-	bodyFields    = []string{"body", "message", "text", "content"}
+	bodyFields    = []string{"body", "message", "text", "content", "description", "short_description"}
 )
 
 // textField returns the first non-empty string among keys.
@@ -462,6 +473,56 @@ func textField(p map[string]any, keys []string) string {
 		}
 	}
 	return ""
+}
+
+// sentences phrase common events for the COMMS list; the first template whose fields are all present wins.
+var sentences = map[string][]string{
+	"experience.gained":  {"+{amount} XP from {source}", "+{amount} XP"},
+	"mining.started":     {"mining {resource_type} at {site}", "mining {resource_type}"},
+	"mining.stopped":     {"stopped mining {resource_type}"},
+	"mining.retargeted":  {"now mining {resource_type}"},
+	"mining.relocated":   {"moved to {site}"},
+	"device.deployed":    {"deployed from {deployed_from}", "deployed"},
+	"device.stowed":      {"stowed in {stowed_in}", "stowed"},
+	"travel.departed":    {"{travel_type} to {destination}"},
+	"travel.arrived":     {"arrived at {destination} from {origin}", "arrived at {destination}"},
+	"travel.cancelled":   {"travel to {destination} cancelled"},
+	"blueprint.unlocked": {"{device_type} blueprint unlocked ({source})", "{device_type} blueprint unlocked"},
+	"print.started":      {"printing {device_type}"},
+	"print.completed":    {"{device_type} printed"},
+	"scan.completed":     {"scan of {target} complete", "scan complete"},
+}
+
+// eventSummary phrases an event as a sentence, falling back to the generic summary.
+func eventSummary(name string, p map[string]any) string {
+	for _, tmpl := range sentences[name] {
+		if s, ok := fill(tmpl, p); ok {
+			return s
+		}
+	}
+	return summary(p)
+}
+
+// fill replaces {key} with payload values; false when any key is missing or empty. Underscores read as spaces.
+func fill(tmpl string, p map[string]any) (string, bool) {
+	var b strings.Builder
+	for {
+		open := strings.IndexByte(tmpl, '{')
+		if open < 0 {
+			b.WriteString(tmpl)
+			return b.String(), true
+		}
+		end := strings.IndexByte(tmpl[open:], '}')
+		v, ok := scalar(p[tmpl[open+1:open+end]])
+		if !ok || v == "" {
+			return "", false
+		}
+		if tmpl[open+1:open+end] == "travel_type" {
+			v = strings.ReplaceAll(v, "_", " ")
+		}
+		b.WriteString(tmpl[:open] + v)
+		tmpl = tmpl[open+end+1:]
+	}
 }
 
 // summary is the one-line form for the COMMS list: a heading, else the first body line, else key=value pairs.
@@ -480,7 +541,7 @@ func summary(p map[string]any) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		if v, ok := scalar(p[k]); ok {
+		if v, ok := scalar(p[k]); ok && v != "" {
 			parts = append(parts, k+"="+v)
 		}
 	}

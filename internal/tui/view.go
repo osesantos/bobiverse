@@ -39,6 +39,8 @@ func (m *Model) body(h int) string {
 		return m.commsView(h)
 	case tabUplink:
 		return m.uplinkView(h)
+	case tabBlueprints:
+		return m.blueprintsView(h)
 	}
 	return m.bridgeView(h)
 }
@@ -104,7 +106,7 @@ func (m *Model) footer() string {
 		}
 		return sBar.Width(m.w).Render(" " + st.Render(m.status))
 	}
-	hints := [][2]string{{"1-5", "station"}, {"tab", "next"}, {"j/k", "select"}}
+	hints := [][2]string{{"1-6", "station"}, {"tab", "next"}, {"j/k", "select"}}
 	switch {
 	case m.acct != nil:
 		hints = [][2]string{{"tab", "next field"}, {"←/→", "create/rotate"}, {"enter", "send"}, {"esc", "close"}}
@@ -117,9 +119,11 @@ func (m *Model) footer() string {
 	case m.cmdp != nil, m.devp != nil:
 		hints = [][2]string{{"esc", "close"}}
 	case m.tab == tabStarmap && m.sysv != nil:
-		hints = [][2]string{{"←/→", "body"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-5", "station"}}
+		hints = [][2]string{{"←/→", "body"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-6", "station"}}
 	case m.tab == tabStarmap:
 		hints = append(hints, [2]string{"enter", "open system"})
+	case m.tab == tabBlueprints:
+		hints = append(hints, [2]string{"a", "print"}, [2]string{"[ ]", "replicant"})
 	case m.tab == tabFleet && m.fleetDev:
 		hints = [][2]string{{"j/k", "device"}, {"enter", "details & logs"}, {"a", "device commands"}, {"esc", "back to replicants"}}
 	case m.tab == tabFleet:
@@ -257,7 +261,7 @@ func (m *Model) commsLines(events []game.Event, n, cursor int) string {
 		if m.read[e.ID] {
 			mark = sGood.Render("✓")
 		}
-		row := fmt.Sprintf("%s %s %s %s %s  %s", mark, sMuted.Render(ago(m.now, e.CreatedAt)), st.Render("●"), st.Render(fmt.Sprintf("%-30s", e.Name)), sMuted.Render(e.DeviceCode), sText.Render(e.Summary))
+		row := fmt.Sprintf("%s %s %s %s %s  %s", mark, sMuted.Render(ago(m.now, e.CreatedAt)), st.Render("●"), st.Render(fmt.Sprintf("%-30s", e.Name)), sMuted.Render(fmt.Sprintf("%-8s", e.DeviceCode)), sText.Render(e.Summary))
 		switch {
 		case i == cursor:
 			row = sSel.Render("▸ ") + row
