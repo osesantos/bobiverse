@@ -29,10 +29,10 @@ type Budget struct {
 	actionTimes []time.Time
 }
 
-// NewBudget allows at most 100 reads and 50 actions a minute, with small bursts.
+// NewBudget allows at most 100 reads and 50 actions a minute on average; reads may burst to 10, enough for one system.
 func NewBudget(clock func() time.Time) *Budget {
 	return &Budget{
-		reads:   rate.NewLimiter(rate.Every(600*time.Millisecond), 5),
+		reads:   rate.NewLimiter(rate.Every(600*time.Millisecond), 10), // a burst loads a whole system at once
 		actions: rate.NewLimiter(rate.Every(1200*time.Millisecond), 3),
 		clock:   clock,
 	}

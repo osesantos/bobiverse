@@ -408,8 +408,14 @@ func (m *Model) bodyDetail() string {
 	if b.Density != "" {
 		lines = append(lines, sMuted.Render("density   ")+sText.Render(b.Density))
 	}
-	if len(b.Resources) > 0 {
-		lines = append(lines, "")
+	// One resource list: the location's scarcity once read, the system scan's levels until then, in the same place.
+	if l, ok := m.sysv.locs[b.Designation]; ok && len(l.Scarcity) > 0 {
+		lines = append(lines, "", sMuted.Render("resources · scarce → rich"))
+		for _, r := range l.Scarcity {
+			lines = append(lines, fmt.Sprintf("%-11s %s", r[0], scarcityBars(r[1])))
+		}
+	} else if len(b.Resources) > 0 {
+		lines = append(lines, "", sMuted.Render("resources"))
 		for _, r := range b.Resources {
 			lines = append(lines, fmt.Sprintf("%-11s %s", r[0], levelBars(r[1])))
 		}
@@ -488,6 +494,8 @@ func (m *Model) locationLines(b game.Body) []string {
 	switch {
 	case v.locErr[code] != "":
 		return []string{"", sMuted.Render("details unavailable: " + v.locErr[code])}
+	case !ok && v.fetching[code] && len(b.Resources) > 0:
+		return nil // the system levels already fill this space; no loading line, so the panel does not jump
 	case !ok && v.fetching[code]:
 		return []string{"", sInfo.Render("◐ reading details…")}
 	case !ok:
@@ -510,12 +518,6 @@ func (m *Model) locationLines(b game.Body) []string {
 		lines = append(lines, row("life", life))
 	}
 	lines = append(lines, listRows("tags", l.Tags, func(s string) string { return sText.Render(s) }, w)...)
-	if len(l.Scarcity) > 0 {
-		lines = append(lines, "", sMuted.Render("scarcity · scarce → rich"))
-		for _, r := range l.Scarcity {
-			lines = append(lines, fmt.Sprintf("%-11s %s", r[0], scarcityBars(r[1])))
-		}
-	}
 	moons := make([]string, len(l.Moons))
 	for i, mn := range l.Moons {
 		moons[i] = mn.Designation + " " + mn.Type

@@ -207,3 +207,20 @@ func TestBudgetSpacesBursts(t *testing.T) {
 		t.Fatal("6 actions with a burst of 3 should take about 3.6s")
 	}
 }
+
+func TestBudgetLetsASystemLoadAtOnce(t *testing.T) {
+	b := NewBudget(time.Now)
+	start := time.Now()
+	for range 10 {
+		if err := b.wait(context.Background(), http.MethodGet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatal("ten reads, a whole system, should go out without waiting")
+	}
+	_ = b.wait(context.Background(), http.MethodGet)
+	if time.Since(start) < 400*time.Millisecond {
+		t.Fatal("the eleventh read should wait for the rate")
+	}
+}

@@ -1658,7 +1658,7 @@ func TestBeltShowsScarcityAndPlanetShowsMoons(t *testing.T) {
 			m.sysv.body = i
 		}
 	}
-	if out := screen(m); !strings.Contains(out, "scarcity · scarce → rich") || !strings.Contains(out, "rich") {
+	if out := screen(m); !strings.Contains(out, "resources · scarce → rich") || !strings.Contains(out, "rich") {
 		t.Fatal("a belt should show its scarcity scale")
 	}
 	for i, b := range m.sysv.sys.Bodies {
@@ -1824,5 +1824,24 @@ func TestBadAmountsAreRejectedInTheForm(t *testing.T) {
 	send(m, "enter")
 	if m.cmdp.stage != stageForm || !strings.Contains(screen(m), "unknown resource") {
 		t.Fatal("bad amounts should stay in the form with an error")
+	}
+}
+
+func TestBeltShowsOneResourceListThatUpgradesInPlace(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "3", "enter")
+	for i, b := range m.sysv.sys.Bodies {
+		if b.Kind == game.Belt {
+			m.sysv.body = i
+		}
+	}
+	belt := m.sysv.sys.Bodies[m.sysv.body].Designation
+	count := func() int { return strings.Count(screen(m), "structural  ") }
+	if count() != 1 || !strings.Contains(screen(m), "scarce → rich") {
+		t.Fatalf("a loaded belt should show one resource list, on the scarcity scale (got %d lists)", count())
+	}
+	delete(m.sysv.locs, belt)
+	if count() != 1 || strings.Contains(screen(m), "scarce → rich") || strings.Contains(screen(m), "reading details") {
+		t.Fatal("before its details arrive, a belt should show the system levels in the same place, without a loading line")
 	}
 }
