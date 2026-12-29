@@ -124,6 +124,9 @@ func (m *Model) messageLines(textW int) []string {
 	if body == "" && len(e.Fields) == 0 {
 		body = e.Summary
 	}
+	if e.Mission != nil {
+		head = append(head, missionCard(*e.Mission, textW)...)
+	}
 	head = strings.Split(strings.Join(head, "\n"), "\n") // wrapped field values span several screen lines
 	var lines []string
 	for _, l := range strings.Split(ansi.Wrap(body, textW, " -/"), "\n") {
@@ -218,4 +221,46 @@ func (m *Model) messageOverlay(h int) string {
 	}
 	rows = append(rows, "", footer)
 	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel("TRANSMISSION", strings.Join(rows, "\n"), w, boxH, true))
+}
+
+// missionCard shows a location event as a quest: who is asking, what they need, what it pays.
+func missionCard(m game.Mission, textW int) []string {
+	state := sWarn.Render("open")
+	if m.Met {
+		state = sGood.Render("✓ requirements met")
+	}
+	title := sPrimary.Render("★ MISSION  "+m.Title) + sMuted.Render(fmt.Sprintf("  tier %d · ", m.Tier)) + state
+	lines := []string{title, ""}
+	if m.Broadcast != "" {
+		lines = append(lines, sInfo.Render(ansi.Wrap("“"+m.Broadcast+"”", textW, " ")), "")
+	}
+	if m.Description != "" {
+		lines = append(lines, sText.Render(ansi.Wrap(m.Description, textW, " ")), "")
+	}
+	if len(m.Needs) > 0 {
+		lines = append(lines, sBold.Render("Requires")+sMuted.Render(" · delivered at "+m.Location))
+		for _, n := range m.Needs {
+			done := sMuted.Render("")
+			if n.Have >= n.Required {
+				done = sGood.Render("✓")
+			}
+			lines = append(lines, fmt.Sprintf("%-11s %s %5d / %-5d %s", n.Resource, progress(float64(n.Have)/float64(max(n.Required, 1)), 12, pal.Aqua), n.Have, n.Required, done))
+		}
+		lines = append(lines, "")
+	}
+	var rewards []string
+	if m.RewardXP > 0 {
+		rewards = append(rewards, fmt.Sprintf("+%d XP", m.RewardXP))
+	}
+	for _, res := range resourceOrder(m.RewardResources) {
+		if n := m.RewardResources[res]; n > 0 {
+			rewards = append(rewards, fmt.Sprintf("%d %s", n, res))
+		}
+	}
+	rewards = append(rewards, m.RewardItems...)
+	for _, kv := range m.RewardOther {
+		rewards = append(rewards, kv[0]+" "+kv[1])
+	}
+	lines = append(lines, listRows("rewards", rewards, func(s string) string { return sGood.Render(s) }, textW)...)
+	return append(lines, "")
 }

@@ -1498,3 +1498,25 @@ func TestFinishedTasksDisappear(t *testing.T) {
 		}
 	}
 }
+
+func TestMissionCardInTransmission(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Events = []game.Event{{ID: "1", Name: "event.discovered", Category: "event", Summary: "event found at CORJORYX-5: Electronics Shortage",
+		Fields: [][2]string{{"location", "CORJORYX-5"}}, CreatedAt: t0, Mission: &game.Mission{
+			Designation: "CORJORYX-5-EVT-001", Location: "CORJORYX-5", Title: "Electronics Shortage", Tier: 1,
+			Broadcast: "...our communication networks are degrading...", Description: "A civilisation's conductive material reserves are exhausted.",
+			Needs:    []game.Need{{Resource: "conductive", Have: 40, Required: 250}, {Resource: "silicates", Have: 100, Required: 100}},
+			RewardXP: 500, RewardResources: map[string]int{"rares": 350}, RewardOther: [][2]string{{"civilisation points", "1"}},
+		}}}
+	send(m, "4", "enter")
+	out := strings.ReplaceAll(screen(m), "\u00a0", " ")
+	for _, want := range []string{"★ MISSION  Electronics Shortage", "tier 1", "“...our communication networks are degrading...”",
+		"delivered at CORJORYX-5", "40 / 250", "100 / 100   ✓", "+500 XP", "350 rares", "civilisation points 1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("mission card missing %q", want)
+		}
+	}
+	if strings.ContainsAny(out, "{}") {
+		t.Error("no JSON braces should remain")
+	}
+}

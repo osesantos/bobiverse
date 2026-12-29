@@ -3,7 +3,6 @@ package live
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -371,7 +370,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	for _, e := range ev.Events {
 		s.Events = append(s.Events, game.Event{
 			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode,
-			Summary: eventSummary(e.Event, e.Payload), Detail: eventDetail(e.Event, e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, e.Payload),
+			Summary: eventSummary(e.Event, e.Payload), Detail: eventDetail(e.Event, e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, withoutMission(e.Payload)), Mission: mission(e.Payload),
 			MessageID: messageID(e.Payload),
 			CreatedAt: parseTime(e.CreatedAt),
 		})
@@ -490,6 +489,7 @@ var sentences = map[string][]string{
 	"travel.departed":          {"{travel_type} to {destination}, arriving in {travel_time_seconds|dur}", "{travel_type} to {destination}"},
 	"travel.arrived":           {"arrived at {destination} from {origin}", "arrived at {destination}"},
 	"travel.cancelled":         {"travel to {destination} cancelled"},
+	"event.discovered":         {"event found at {location}: {title}", "event found: {title}"},
 	"blueprint.unlocked":       {"{device_type} blueprint unlocked ({source})", "{device_type} blueprint unlocked"},
 	"print.started":            {"printing {device_type}"},
 	"print.completed":          {"{device_type} printed"},
@@ -507,17 +507,25 @@ func sentence(name string, p map[string]any) (string, bool) {
 	return "", false
 }
 
-// eventSummary phrases an event as a sentence, falling back to the generic summary.
+// eventSummary phrases an event as a sentence, falling back to the generic summary,
+// and names any mission the event found.
 func eventSummary(name string, p map[string]any) string {
-	if s, ok := sentence(name, p); ok {
-		return s
+	s, ok := sentence(name, p)
+	if !ok {
+		s = summary(withoutMission(p))
 	}
-	return summary(p)
+	if m := mission(p); m != nil && name != "event.discovered" {
+		s += " · event found: " + m.Title
+	}
+	return s
 }
 
 // eventDetail is the popup body: prose and nested values, else the sentence, else nothing,
 // because every simple value is already listed in the header fields.
 func eventDetail(name string, p map[string]any) string {
+	if mission(p) != nil {
+		p = withoutMission(p)
+	}
 	if d := detail(p); d != "" {
 		return d
 	}
@@ -604,6 +612,9 @@ func fields(replicantCode, star, location string, p map[string]any) [][2]string 
 	}
 	for _, k := range keys {
 		label := strings.ReplaceAll(k, "_", " ")
+		if label == "id" || label == "device" || label == "category" {
+			label = "payload " + label
+		}
 		if isText(p, k) || seen[label] {
 			continue
 		}
@@ -630,9 +641,8 @@ func detail(p map[string]any) string {
 			nested[k] = v
 		}
 	}
-	if len(nested) > 0 {
-		js, _ := json.MarshalIndent(nested, "", "  ")
-		sections = append(sections, string(js))
+	if t := tree(nested, 0); t != "" {
+		sections = append(sections, t)
 	}
 	return strings.Join(sections, "\n\n")
 }

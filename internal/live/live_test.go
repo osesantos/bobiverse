@@ -272,13 +272,13 @@ func TestMessageEventsReadAsText(t *testing.T) {
 	}
 }
 
-func TestNestedPayloadStaysJSON(t *testing.T) {
+func TestNestedPayloadBecomesATree(t *testing.T) {
 	p := map[string]any{"destination": "SOL-BELT-1", "legs": []any{map[string]any{"leg": 1.0}}}
 	if f := fields("", "SOL", "", p); !slices.Equal(f, [][2]string{{"star", "SOL"}, {"destination", "SOL-BELT-1"}}) {
 		t.Fatalf("fields = %v", f)
 	}
-	if d := detail(p); !strings.Contains(d, `"legs": [`) || strings.Contains(d, "destination") {
-		t.Fatalf("only nested values belong in the JSON block:\n%s", d)
+	if d := detail(p); d != "legs:\n  - leg: 1" {
+		t.Fatalf("only nested values belong in the detail, as a readable tree:\n%s", d)
 	}
 }
 

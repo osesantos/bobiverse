@@ -73,6 +73,31 @@ type Replicant struct {
 	Devices  []Device
 }
 
+// Need is one requirement of a mission: how much of a resource is delivered and how much it takes.
+type Need struct {
+	Resource       string
+	Have, Required int
+}
+
+// Mission is a location event: a civilisation's request with requirements and rewards.
+type Mission struct {
+	Designation     string
+	Location        string
+	Title           string
+	Type            string
+	Category        string
+	Status          string
+	Broadcast       string
+	Description     string
+	Tier            int
+	Met             bool
+	Needs           []Need
+	RewardXP        int
+	RewardResources map[string]int
+	RewardItems     []string    // blueprints and devices
+	RewardOther     [][2]string // anything else the rewards list, such as civilisation points
+}
+
 // Event mirrors the shared envelope of /v1/events and the SSE stream.
 type Event struct {
 	ID         string
@@ -83,6 +108,7 @@ type Event struct {
 	Detail     string      // full text for the message popup; may span many lines
 	Fields     [][2]string // extra label/value pairs shown in the popup header, in order
 	MessageID  int64       // inbox message behind a message event, 0 when none
+	Mission    *Mission    // the location event inside the payload, when there is one
 	CreatedAt  time.Time
 }
 
