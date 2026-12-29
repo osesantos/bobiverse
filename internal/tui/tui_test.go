@@ -1519,7 +1519,7 @@ func TestMissionCardInTransmission(t *testing.T) {
 	send(m, "4", "enter")
 	out := strings.ReplaceAll(screen(m), "\u00a0", " ")
 	for _, want := range []string{"★ MISSION  Electronics Shortage", "tier 1", "“...our communication networks are degrading...”",
-		"delivered at CORJORYX-5", "40 / 250", "100 / 100   ✓", "+500 XP", "350 rares", "civilisation points 1"} {
+		"Needs at CORJORYX-5", "40 / 250", "100 / 100   ✓ 100 here", "+500 XP", "350 rares", "civilisation points 1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("mission card missing %q", want)
 		}
@@ -1717,5 +1717,26 @@ func TestEventsPopupEmptyAndUnsupported(t *testing.T) {
 	send(n, "enter")
 	if !strings.Contains(screen(n), "not available from this data source") {
 		t.Fatal("a feed without events should say so")
+	}
+}
+
+func TestMissionCardShowsWhereYourResourcesAre(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.LocalInventory = map[string]map[string]int{
+		"CORJORYX-BELT-1": {"conductive": 285, "silicates": 125},
+		"CORJORYX-5":      {"silicates": 100},
+	}
+	mi := game.Mission{Location: "CORJORYX-5", Title: "Electronics Shortage", Tier: 1,
+		Needs: []game.Need{{Resource: "conductive", Required: 250}, {Resource: "silicates", Required: 100}}}
+	m.snap.Events = []game.Event{{ID: "1", Name: "location event", Category: "event", CreatedAt: t0, Mission: &mi}}
+	send(m, "4", "enter")
+	out := strings.ReplaceAll(screen(m), "\u00a0", " ")
+	for _, want := range []string{"Needs at CORJORYX-5", "285 at CORJORYX-BELT-1", "100 here", "move them to CORJORYX-5"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("mission card missing %q", want)
+		}
+	}
+	if strings.Contains(out, "125 at CORJORYX-BELT-1") {
+		t.Error("a need already covered here should not point elsewhere")
 	}
 }

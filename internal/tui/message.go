@@ -125,7 +125,7 @@ func (m *Model) messageLines(textW int) []string {
 		body = e.Summary
 	}
 	if e.Mission != nil {
-		head = append(head, missionCard(*e.Mission, textW)...)
+		head = append(head, missionCard(*e.Mission, textW, m.snap.LocalInventory)...)
 	}
 	head = strings.Split(strings.Join(head, "\n"), "\n") // wrapped field values span several screen lines
 	var lines []string
@@ -223,8 +223,9 @@ func (m *Model) messageOverlay(h int) string {
 	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel("TRANSMISSION", strings.Join(rows, "\n"), w, boxH, true))
 }
 
-// missionCard shows a location event as a quest: who is asking, what they need, what it pays.
-func missionCard(m game.Mission, textW int) []string {
+// missionCard shows a location event as a quest: who is asking, what they need, where your stock of it is, what it pays.
+// Resources count only at the mission's location, so stock elsewhere is pointed at rather than counted.
+func missionCard(m game.Mission, textW int, inv map[string]map[string]int) []string {
 	state := sWarn.Render("open")
 	if m.Met {
 		state = sGood.Render("✓ requirements met")
@@ -238,13 +239,23 @@ func missionCard(m game.Mission, textW int) []string {
 		lines = append(lines, sText.Render(ansi.Wrap(m.Description, textW, " ")), "")
 	}
 	if len(m.Needs) > 0 {
-		lines = append(lines, sBold.Render("Requires")+sMuted.Render(" · delivered at "+m.Location))
+		lines = append(lines, sBold.Render("Needs at "+m.Location))
+		mustMove := false
 		for _, n := range m.Needs {
-			done := sMuted.Render("")
-			if n.Have >= n.Required {
-				done = sGood.Render("✓")
+			have := max(n.Have, inv[m.Location][n.Resource])
+			note := ""
+			switch where, most := richest(inv, n.Resource, m.Location); {
+			case have >= n.Required:
+				note = sGood.Render(fmt.Sprintf("✓ %d here", have))
+			case most > 0:
+				note, mustMove = sWarn.Render(fmt.Sprintf("· %d at %s", most, where)), true
+			default:
+				note = sMuted.Render("· none in your fleet, mine some")
 			}
-			lines = append(lines, fmt.Sprintf("%-11s %s %5d / %-5d %s", n.Resource, progress(float64(n.Have)/float64(max(n.Required, 1)), 12, pal.Aqua), n.Have, n.Required, done))
+			lines = append(lines, fmt.Sprintf("%-11s %s %5d / %-5d %s", n.Resource, progress(float64(have)/float64(max(n.Required, 1)), 12, pal.Aqua), have, n.Required, note))
+		}
+		if mustMove {
+			lines = append(lines, sMuted.Render("→ move them to "+m.Location+" (a transport drone collects and deposits)"))
 		}
 		lines = append(lines, "")
 	}
@@ -263,4 +274,15 @@ func missionCard(m game.Mission, textW int) []string {
 	}
 	lines = append(lines, listRows("rewards", rewards, func(s string) string { return sGood.Render(s) }, textW)...)
 	return append(lines, "")
+}
+
+// richest finds the location, other than skip, holding the most of a resource.
+func richest(inv map[string]map[string]int, resource, skip string) (string, int) {
+	where, most := "", 0
+	for loc, stock := range inv {
+		if n := stock[resource]; loc != skip && (n > most || n == most && n > 0 && loc < where) {
+			where, most = loc, n
+		}
+	}
+	return where, most
 }
