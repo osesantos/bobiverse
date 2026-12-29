@@ -1925,3 +1925,31 @@ func TestRepairPicksTheMostDamagedDeviceFirst(t *testing.T) {
 		t.Fatalf("the review should send the chosen device:\n%s", screen(m))
 	}
 }
+
+func TestCollectStartsWithTheStockThatFitsAndShowsWhatIsHere(t *testing.T) {
+	m, _ := commandModel(t)
+	bob := &m.snap.Replicants[0]
+	bob.Devices = append(slices.Clone(bob.Devices), game.Device{Code: "75A74A59", Type: "transport_drone", Location: "SOL-BELT-1",
+		Commands: []string{"collect_resources", "deposit_resources"}, Capacity: 1, CargoUsed: 30, CargoCap: 100})
+	m.snap.LocalInventory = map[string]map[string]int{"SOL-BELT-1": {"rares": 145, "structural": 20}}
+	send(m, "2", "enter", "j", "j", "j", "j", "a", "c", "o", "l", "l", "enter")
+	out := screen(m)
+	if got := m.cmdp.args()["resources"]; got != "20 structural, 50 rares" {
+		t.Fatalf("collect should start with the stock that fits the 70 free, got %q", got)
+	}
+	if !strings.Contains(out, "here 20 structural, 145 rares · cargo 30/100") {
+		t.Fatalf("the form should show the stock here and the hold:\n%s", out)
+	}
+}
+
+func TestDepositDoesNotStartWithTheStock(t *testing.T) {
+	m, _ := commandModel(t)
+	bob := &m.snap.Replicants[0]
+	bob.Devices = append(slices.Clone(bob.Devices), game.Device{Code: "75A74A59", Type: "transport_drone", Location: "SOL-BELT-1",
+		Commands: []string{"collect_resources", "deposit_resources"}, Capacity: 1, CargoUsed: 30, CargoCap: 100})
+	m.snap.LocalInventory = map[string]map[string]int{"SOL-BELT-1": {"rares": 145}}
+	send(m, "2", "enter", "j", "j", "j", "j", "a", "d", "e", "p", "o", "enter")
+	if got := m.cmdp.args()["resources"]; got != "" {
+		t.Fatalf("deposit should start blank (empties the hold), got %q", got)
+	}
+}

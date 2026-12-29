@@ -39,6 +39,7 @@ type cmdPopup struct {
 	units         []string          // your other devices in the system, most damaged first, for DeviceCode args
 	unitLabels    map[string]string // device type and condition, by code
 	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
+	hint          string            // shown under the form
 	offset        int               // first visible line when the popup scrolls
 	entries       []cmdEntry
 	heading       string // replaces the "Target" line when entries have their own targets
@@ -80,6 +81,7 @@ type cmdEntry struct {
 	star          string
 	note          string
 	prefill       map[string]string // arg values for this entry only, such as amounts still needed
+	hint          string            // shown under the form, such as the stock where a transport stands
 }
 
 // sameTarget turns a command list into entries that all go to the popup's own target.
@@ -107,6 +109,7 @@ func (p *cmdPopup) pickEntry(e cmdEntry) tea.Cmd {
 	if e.prefill != nil {
 		p.prefill = e.prefill
 	}
+	p.hint = e.hint
 	return p.choose(e.cmd)
 }
 
@@ -151,6 +154,18 @@ func (m *Model) openCommands() {
 		cmds = commands.For(commands.Device, d.Commands)
 	}
 	p.entries = p.sameTarget(cmds)
+	if d, ok := m.selectedDevice(); ok && m.fleetDev {
+		for i, e := range p.entries {
+			if e.cmd.Name == "collect_resources" {
+				stock := m.snap.LocalInventory[d.Location]
+				p.entries[i].prefill = map[string]string{"resources": amounts(fitCargo(stock, stock, d))}
+				p.entries[i].hint = "here " + cmp.Or(amounts(stock), "nothing stocked")
+				if d.CargoCap > 0 {
+					p.entries[i].hint += fmt.Sprintf(" · cargo %d/%d", d.CargoUsed, d.CargoCap)
+				}
+			}
+		}
+	}
 	m.cmdp = p
 }
 
@@ -516,6 +531,9 @@ func (m *Model) commandOverlay(h int) string {
 				value = sMuted.Render("◂ ") + sText.Render(cmp.Or(v, "any site")) + sMuted.Render(strings.TrimRight(" "+p.unitLabels[v], " ")+" ▸")
 			}
 			lines = append(lines, label+value)
+		}
+		if p.hint != "" {
+			lines = append(lines, "", ansi.Wrap(sMuted.Render(p.hint), textW, " "))
 		}
 		hints = "tab next field · ←/→ choose · enter continue · esc close"
 	case stageReview:

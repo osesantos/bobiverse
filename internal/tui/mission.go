@@ -31,6 +31,23 @@ func amounts(m map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
+// fitCargo limits want to the stock and to the device's free cargo, filling in resource order.
+func fitCargo(want, stock map[string]int, d game.Device) map[string]int {
+	load := map[string]int{}
+	free := d.CargoCap - d.CargoUsed
+	for _, res := range resourceOrder(want) {
+		n := min(want[res], stock[res])
+		if d.CargoCap > 0 {
+			n = min(n, free)
+			free -= n
+		}
+		if n > 0 {
+			load[res] = n
+		}
+	}
+	return load
+}
+
 // replicantAt reports a replicant at the location or one of its points, such as a Lagrange point.
 func (m *Model) replicantAt(loc string) bool {
 	return slices.ContainsFunc(m.snap.Replicants, func(r game.Replicant) bool {
@@ -68,18 +85,7 @@ func (m *Model) missionActions(mi game.Mission) {
 		for _, d := range r.Devices {
 			hold := fmt.Sprintf(" · cargo %d/%d", d.CargoUsed, d.CargoCap)
 			if slices.Contains(d.Commands, "collect_resources") {
-				load := map[string]int{}
-				free := d.CargoCap - d.CargoUsed
-				for _, res := range resourceOrder(missing) {
-					n := min(missing[res], inv[d.Location][res])
-					if d.CargoCap > 0 {
-						n = min(n, free)
-						free -= n
-					}
-					if n > 0 {
-						load[res] = n
-					}
-				}
+				load := fitCargo(missing, inv[d.Location], d)
 				entries = append(entries, cmdEntry{cmd: command(commands.Device, "collect_resources"), target: d.Code, label: d.Type + " " + d.Code,
 					replicantCode: r.Code, star: r.Star, note: "at " + d.Location + hold, prefill: map[string]string{"resources": amounts(load)}})
 			}
