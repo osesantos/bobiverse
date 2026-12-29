@@ -34,7 +34,7 @@ type cmdPopup struct {
 	replicantCode string
 	star          string   // the replicant's system, refreshed after a scan
 	location      string   // where the device stands, for site choices
-	sites         []string // salvage sites known at location; empty keeps Site args as free text
+	sites         []string // salvage and resource sites known at location; empty keeps Site args as free text
 	loadingSites  bool
 	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
 	offset        int               // first visible line when the popup scrolls
@@ -196,7 +196,8 @@ type cmdSitesMsg struct {
 	sites    []string
 }
 
-// loadSites reads the device's system through the cache and offers its salvage sites to Site args.
+// loadSites offers Site args the salvage sites the system lists at the device's location, then the location's
+// resource sites; both reads go through the cache.
 func (m *Model) loadSites() tea.Cmd {
 	p := m.cmdp
 	src, ok := m.feed.(SystemSource)
@@ -208,12 +209,16 @@ func (m *Model) loadSites() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 		defer cancel()
+		var sites []string
 		sys, _ := src.System(ctx, star)
-		i := slices.IndexFunc(sys.Bodies, func(b game.Body) bool { return b.Designation == loc })
-		if i < 0 {
-			return cmdSitesMsg{location: loc}
+		if i := slices.IndexFunc(sys.Bodies, func(b game.Body) bool { return b.Designation == loc }); i >= 0 {
+			sites = sys.Bodies[i].SalvageSites
 		}
-		return cmdSitesMsg{location: loc, sites: sys.Bodies[i].SalvageSites}
+		if ls, ok := src.(LocationSource); ok {
+			l, _ := ls.Location(ctx, loc)
+			sites = append(slices.Clone(sites), l.SiteCodes...)
+		}
+		return cmdSitesMsg{location: loc, sites: sites}
 	}
 }
 

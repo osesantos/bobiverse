@@ -117,3 +117,14 @@ func TestLocationEventsListAndInvalidation(t *testing.T) {
 		t.Fatalf("cached once, then refetched after a new event.discovered: calls = %d", calls)
 	}
 }
+
+// beltSites follows the resource_sites shape from the scan.completed catalogue payload.
+const beltSites = `{"location": "NUNKA-BELT-1", "belt": {"designation": "NUNKA-BELT-1"}, "resource_sites": [
+  {"designation": "NUNKA-BELT-1-SITE-0", "name": "NUNKA-BELT-1 Site 0"},
+  {"designation": "NUNKA-BELT-1-SITE-17", "name": "NUNKA-BELT-1 Site 17", "resources": {"structural": {"remaining": 57}}}]}`
+
+func TestLocationKeepsSiteDesignations(t *testing.T) {
+	if l := loc(t, "NUNKA-BELT-1", beltSites); !slices.Equal(l.SiteCodes, []string{"NUNKA-BELT-1-SITE-0", "NUNKA-BELT-1-SITE-17"}) {
+		t.Fatalf("site codes = %v", l.SiteCodes)
+	}
+}

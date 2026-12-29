@@ -94,7 +94,7 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 | Selection | Commands (first slice) |
 |---|---|
 | Replicant | `travel` (costly, dry run first), `scan`, `print` (costly) |
-| Device | `deploy`, `stow`, `recall`, `start_mining` (optional `target` names the site, needed where several salvage sites share a location: ←/→ picks from the salvage sites the system lists there, or type it when none are known), `retarget`, `deactivate`, `travel` (costly, dry run first), survey drones `scan` and `search`, transports `collect_resources` and `deposit_resources` (amounts like `250 conductive, 100 silicates`; blank deposit empties the hold); offered only when the device's `available_commands` includes them |
+| Device | `deploy`, `stow`, `recall`, `start_mining` (optional `target` names the site, needed where several salvage sites share a location: ←/→ picks from the salvage sites the system lists there and the resource sites of that location, or type it when none are known), `retarget`, `deactivate`, `travel` (costly, dry run first), survey drones `scan` and `search`, transports `collect_resources` and `deposit_resources` (amounts like `250 conductive, 100 silicates`; blank deposit empties the hold); offered only when the device's `available_commands` includes them |
 | Mission | `resolve` (costly): `POST /v1/locations/{loc}/events/{designation}` |
 
 - 🧭 The host vessel is listed first among the devices (`⬢ host`).

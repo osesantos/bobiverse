@@ -55,6 +55,7 @@ type Location struct {
 	Density   string
 	Moons     []Moon
 	Sites     []string
+	SiteCodes []string // designations of Sites, for commands that target a site
 	Devices   []Device
 	Stock     map[string]int
 	Mission   *Mission

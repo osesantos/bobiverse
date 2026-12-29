@@ -64,6 +64,9 @@ func locationFrom(code string, r locationResp) game.Location {
 	}
 	for _, s := range r.ResourceSites {
 		name := cmp.Or(str(s, "designation"), str(s, "site"), str(s, "name"))
+		if code := cmp.Or(str(s, "designation"), str(s, "site")); code != "" {
+			loc.SiteCodes = append(loc.SiteCodes, code)
+		}
 		if res := cmp.Or(str(s, "resource_type"), str(s, "resource")); res != "" {
 			name += " " + res
 		}

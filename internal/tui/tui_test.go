@@ -1865,3 +1865,23 @@ func TestStartMiningTypesTheSiteWhenNoneAreKnown(t *testing.T) {
 		t.Fatalf("with no known sites the field stays free text with its hint:\n%s", out)
 	}
 }
+
+// beltSiteFeed lists two resource sites on the belt where the idle mock drone sits, and no salvage.
+type beltSiteFeed struct{ Feed }
+
+func (beltSiteFeed) System(context.Context, string) (game.System, error) {
+	return game.System{Star: "SOL", Bodies: []game.Body{{Designation: "SOL-BELT-1", Kind: game.Belt}}}, nil
+}
+
+func (beltSiteFeed) Location(_ context.Context, code string) (game.Location, error) {
+	return game.Location{Code: code, SiteCodes: []string{"SOL-BELT-1-SITE-0", "SOL-BELT-1-SITE-17"}}, nil
+}
+
+func TestStartMiningPicksABeltResourceSite(t *testing.T) {
+	m, _ := commandModel(t)
+	m.feed = beltSiteFeed{m.feed}
+	send(m, "2", "enter", "j", "j", "j", "a", "s", "t", "a", "r", "t", "enter", "tab", "left")
+	if out := screen(m); !strings.Contains(out, "◂ SOL-BELT-1-SITE-17 ▸") {
+		t.Fatalf("← from any site should wrap to the last belt site:\n%s", out)
+	}
+}
