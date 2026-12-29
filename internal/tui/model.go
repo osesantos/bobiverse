@@ -77,14 +77,15 @@ var commsFilters = []string{"all", "system", "travel", "mining", "print", "scan"
 type tickMsg time.Time
 
 type Model struct {
-	feed    Feed
-	sources Sources
-	cfg     localstate.Config
-	keys    KeyStore
-	api     API
-	local   Local
-	profile localstate.Profile
-	clock   func() time.Time
+	sentDirectives map[string]string // device code → directive bobctl set this session, until a digest names one
+	feed           Feed
+	sources        Sources
+	cfg            localstate.Config
+	keys           KeyStore
+	api            API
+	local          Local
+	profile        localstate.Profile
+	clock          func() time.Time
 
 	themeDir string
 	themes   <-chan struct{}

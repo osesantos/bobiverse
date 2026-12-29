@@ -137,6 +137,45 @@ func (f *Feed) Refresh(ctx context.Context) {
 	f.snap = s
 }
 
+// applyDigests names each controller's directive and marks the devices it manages, from the newest
+// ami.*.digest per controller; the device list only says whether a directive is active.
+func applyDigests(reps []game.Replicant, ev eventsResp) {
+	type digest struct {
+		at        time.Time
+		directive string
+		devices   []string
+	}
+	latest := map[string]digest{}
+	for _, e := range ev.Events {
+		if !strings.HasPrefix(e.Event, "ami.") || !strings.HasSuffix(e.Event, ".digest") {
+			continue
+		}
+		d := digest{at: parseTime(e.CreatedAt), directive: str(e.Payload, "directive")}
+		if old, seen := latest[e.DeviceCode]; seen && !d.at.After(old.at) {
+			continue
+		}
+		devs, _ := e.Payload["devices"].([]any)
+		for _, x := range devs {
+			if m, ok := x.(map[string]any); ok {
+				d.devices = append(d.devices, str(m, "device_code"))
+			}
+		}
+		latest[e.DeviceCode] = d
+	}
+	manager := map[string]string{}
+	for ctl, d := range latest {
+		for _, code := range d.devices {
+			manager[code] = ctl
+		}
+	}
+	for i := range reps {
+		for j := range reps[i].Devices {
+			dev := &reps[i].Devices[j]
+			dev.DirectiveName, dev.Manager = latest[dev.Code].directive, manager[dev.Code]
+		}
+	}
+}
+
 // statusActivity reads activities the API reports only in the status text, such as "repairing (36D4711F)",
 // with the device being worked on.
 func statusActivity(status string) (game.Activity, string) {
@@ -410,6 +449,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 			CreatedAt: parseTime(e.CreatedAt),
 		})
 	}
+	applyDigests(s.Replicants, ev)
 	sort.SliceStable(s.Events, func(i, j int) bool { return s.Events[i].CreatedAt.After(s.Events[j].CreatedAt) })
 	if len(s.Events) > 0 {
 		s.Sync.StreamCursor, s.Sync.EventsSeen = s.Events[0].ID, len(s.Events)

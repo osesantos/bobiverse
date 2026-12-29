@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/osesantos/bobiverse/internal/game"
 	"github.com/osesantos/bobiverse/internal/localstate"
@@ -305,14 +307,14 @@ func (m *Model) fleetView(h int) string {
 	for _, d := range r.Devices {
 		typeW = max(typeW, len(d.Type))
 	}
-	dev := []string{sMuted.Render(fmt.Sprintf("    %-9s %-*s %-6s  %-22s %-12s %s", "CODE", typeW, "TYPE", "", "LOCATION", "RESOURCE", "TASK"))}
+	dev := []string{sMuted.Render(fmt.Sprintf("    %-9s %-*s %-6s  %-22s %-12s %-18s %s", "CODE", typeW, "TYPE", "", "LOCATION", "RESOURCE", "DIRECTIVE", "TASK"))}
 	for i, d := range r.Devices {
 		host := "      "
 		if d.Host {
 			host = sPrimary.Render("⬢ host")
 		}
-		row := fmt.Sprintf("%s %-9s %-*s %s  %-22s %s %s", activityGlyph(string(d.Activity)), d.Code, typeW, d.Type, host, d.Location,
-			sMuted.Render(fmt.Sprintf("%-12s", d.Resource)), m.taskCell(d.Task))
+		row := fmt.Sprintf("%s %-9s %-*s %s  %-22s %s %s %s", activityGlyph(string(d.Activity)), d.Code, typeW, d.Type, host, d.Location,
+			sMuted.Render(fmt.Sprintf("%-12s", d.Resource)), m.directiveCell(d), m.taskCell(d.Task))
 		if m.fleetDev && i == clamp(m.devSel, len(r.Devices)) {
 			row = sSel.Render("▸ ") + row
 		} else {
@@ -599,4 +601,23 @@ func activeTask(t *game.Task, now time.Time) *game.Task {
 		return nil
 	}
 	return t
+}
+
+// directiveCell names what runs a device: its own directive (from digests, or what bobctl just set), the
+// controller that adopted it, or only the API's status word when nothing names it.
+func (m *Model) directiveCell(d game.Device) string {
+	cell := func(st lipgloss.Style, v string) string {
+		return st.Render(fmt.Sprintf("%-18s", ansi.Truncate(v, 18, "…")))
+	}
+	switch name := cmp.Or(d.DirectiveName, m.sentDirectives[d.Code]); {
+	case name != "" && d.Directive != "" && d.Directive != "active":
+		return cell(sMuted, name+" · "+d.Directive)
+	case name != "":
+		return cell(sGood, name)
+	case d.Manager != "":
+		return cell(sInfo, "↳ "+d.Manager)
+	case d.Directive != "":
+		return cell(sMuted, d.Directive)
+	}
+	return cell(sMuted, "—")
 }

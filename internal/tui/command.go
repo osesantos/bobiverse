@@ -619,6 +619,15 @@ func (m *Model) commandResult(msg tea.Msg) {
 			}
 			inv.Invalidate(keys...)
 		}
+		switch {
+		case p.cmd.Directive != "":
+			if m.sentDirectives == nil {
+				m.sentDirectives = map[string]string{}
+			}
+			m.sentDirectives[p.target] = p.cmd.Directive
+		case p.cmd.Name == "clear_directive":
+			delete(m.sentDirectives, p.target)
+		}
 		m.flash(nil, fmt.Sprintf("%s sent to %s", p.cmd.Title(), p.label))
 	}
 }

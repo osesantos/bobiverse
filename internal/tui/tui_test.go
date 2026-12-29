@@ -2106,3 +2106,28 @@ func TestCollectSaysWhenNoStockIsKnown(t *testing.T) {
 		t.Fatal("collect should say why it shows a text field")
 	}
 }
+
+func TestFleetShowsTheActiveDirective(t *testing.T) {
+	m, _ := commandModel(t)
+	r := &m.snap.Replicants[0]
+	r.Devices = append(r.Devices,
+		game.Device{Code: "MC91FF22", Type: "mining_controller", DirectiveName: "gather_evenly", Directive: "active"},
+		game.Device{Code: "B448D4AC", Type: "maintenance_drone", Directive: "active", Commands: []string{"set_directive"}})
+	r.Devices[1].Manager = "MC91FF22"
+	send(m, "2", "enter")
+	out := screen(m)
+	for _, want := range []string{"DIRECTIVE", "gather_evenly", "↳ MC91FF22"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("FLEET should show %q:\n%s", want, out)
+		}
+	}
+	m.devSel = len(r.Devices) - 1
+	send(m, "a")
+	for _, k := range "patrol" {
+		send(m, string(k))
+	}
+	send(m, "enter", "y", "esc")
+	if !strings.Contains(screen(m), "patrol") {
+		t.Fatal("a directive bobctl sent should show until a digest says otherwise")
+	}
+}

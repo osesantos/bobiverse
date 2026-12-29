@@ -433,3 +433,17 @@ func TestRepairingStatusBecomesAnActivity(t *testing.T) {
 		t.Fatalf("idle stays idle, got %q", act)
 	}
 }
+
+func TestDigestsNameTheDirectiveAndTheManagedDevices(t *testing.T) {
+	var ev eventsResp
+	_ = json.Unmarshal([]byte(`{"events":[
+		{"event":"ami.mining.digest","device_code":"MC91FF22","created_at":"2026-12-29T12:00:10Z","payload":{"directive":"gather_evenly","devices":[{"device_code":"4EC618A9"}]}},
+		{"event":"ami.mining.digest","device_code":"MC91FF22","created_at":"2026-12-29T12:00:00Z","payload":{"directive":"deplete_smallest","devices":[{"device_code":"OLD00000"}]}},
+		{"event":"mining.started","device_code":"4EC618A9","created_at":"2026-12-29T12:00:05Z","payload":{}}]}`), &ev)
+	reps := []game.Replicant{{Devices: []game.Device{{Code: "MC91FF22"}, {Code: "4EC618A9"}, {Code: "OLD00000"}}}}
+	applyDigests(reps, ev)
+	d := reps[0].Devices
+	if d[0].DirectiveName != "gather_evenly" || d[1].Manager != "MC91FF22" || d[2].Manager != "" {
+		t.Fatalf("the newest digest should win: %+v", d)
+	}
+}
