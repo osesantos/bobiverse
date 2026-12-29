@@ -7,7 +7,7 @@ import (
 	"github.com/osesantos/bobiverse/internal/game"
 )
 
-// Blueprints change only when one is unlocked, which watchUnlocks notices, so the TTL is a safety net.
+// Blueprints change only when one is unlocked, which watchEvents notices, so the TTL is a safety net.
 var ttlBlueprints = 30 * time.Minute
 
 type blueprintsResp struct {
@@ -37,20 +37,37 @@ func blueprints(r blueprintsResp) []game.Blueprint {
 	return out
 }
 
-// watchUnlocks drops the cached blueprints when a blueprint.unlocked event newer than the last one appears.
-// The first call only records the newest, so a restart does not refetch.
-func (f *Feed) watchUnlocks(events []game.Event) {
+// invalidations names the cached data each event changes; results of slow work (scans, searches) land as events.
+var invalidations = map[string]func(e game.Event) []string{
+	"blueprint.unlocked": func(game.Event) []string { return []string{"blueprints"} },
+	"scan.completed":     systemOf,
+	"search.completed":   systemOf,
+	"event.discovered":   systemOf,
+	"event.completed":    systemOf,
+	"salvage.discovered": systemOf,
+}
+
+func systemOf(e game.Event) []string {
+	if e.Star == "" {
+		return nil
+	}
+	return []string{"systems/" + e.Star}
+}
+
+// watchEvents drops cached data for events that are new since the last refresh.
+// The first call only records what is there, so a restart does not refetch.
+func (f *Feed) watchEvents(events []game.Event) {
+	next := make(map[string]bool, len(events))
 	for _, e := range events {
-		if e.Name != "blueprint.unlocked" {
+		next[e.ID] = true
+		if f.seen == nil || f.seen[e.ID] {
 			continue
 		}
-		if f.lastUnlock != "" && e.ID != f.lastUnlock {
-			_ = f.cache.Delete("blueprints")
+		if rule, ok := invalidations[e.Name]; ok {
+			for _, k := range rule(e) {
+				_ = f.cache.Delete(k)
+			}
 		}
-		f.lastUnlock = e.ID
-		return
 	}
-	if f.lastUnlock == "" {
-		f.lastUnlock = "none"
-	}
+	f.seen = next
 }

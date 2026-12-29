@@ -335,24 +335,33 @@ func TestEventSentences(t *testing.T) {
 	}
 }
 
-func TestNewUnlockDropsCachedBlueprints(t *testing.T) {
+func TestNewEventsDropTheCacheTheyChange(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	f := newFeed(t, newFakeAPI(t), &now)
-	_ = f.cache.Put("blueprints", blueprintsResp{}, time.Hour)
-	unlock := func(id string) []game.Event { return []game.Event{{ID: id, Name: "blueprint.unlocked"}} }
+	cached := func(key string) bool {
+		var v map[string]any
+		_, ok, _ := f.cache.Get(key, &v)
+		return ok
+	}
+	_ = f.cache.Put("blueprints", map[string]any{}, time.Hour)
+	_ = f.cache.Put("systems/CORJORYX", map[string]any{}, time.Hour)
+	old := []game.Event{{ID: "1-0", Name: "blueprint.unlocked"}, {ID: "0-9", Name: "scan.completed", Star: "CORJORYX"}}
 
-	f.watchUnlocks(unlock("1-0"))
-	var b blueprintsResp
-	if _, ok, _ := f.cache.Get("blueprints", &b); !ok {
-		t.Fatal("the first unlock seen at startup must not drop the cache")
+	f.watchEvents(old)
+	if !cached("blueprints") || !cached("systems/CORJORYX") {
+		t.Fatal("events already there at startup must not drop anything")
 	}
-	f.watchUnlocks(unlock("1-0"))
-	if _, ok, _ := f.cache.Get("blueprints", &b); !ok {
-		t.Fatal("the same unlock again must not drop the cache")
+	f.watchEvents(old)
+	if !cached("blueprints") || !cached("systems/CORJORYX") {
+		t.Fatal("events seen before must not drop anything again")
 	}
-	f.watchUnlocks(append(unlock("2-0"), unlock("1-0")...))
-	if _, ok, _ := f.cache.Get("blueprints", &b); ok {
-		t.Fatal("a newer unlock should drop the cached blueprints")
+	f.watchEvents(append([]game.Event{{ID: "2-0", Name: "scan.completed", Star: "CORJORYX"}}, old...))
+	if cached("systems/CORJORYX") || !cached("blueprints") {
+		t.Fatal("a new scan.completed should drop only that system")
+	}
+	f.watchEvents(append([]game.Event{{ID: "3-0", Name: "blueprint.unlocked"}}, old...))
+	if cached("blueprints") {
+		t.Fatal("a new blueprint.unlocked should drop the blueprints")
 	}
 }
 

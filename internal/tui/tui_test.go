@@ -1520,3 +1520,68 @@ func TestMissionCardInTransmission(t *testing.T) {
 		t.Error("no JSON braces should remain")
 	}
 }
+
+// countingSystems wraps the mock to count system reads and change the answer on demand.
+type countingSystems struct {
+	*invalidatingFeed
+	reads   int
+	scanned bool
+}
+
+func (c *countingSystems) System(ctx context.Context, star string) (game.System, error) {
+	c.reads++
+	s, err := c.invalidatingFeed.System(ctx, star)
+	s.Bodies[0].Scanned = c.scanned
+	return s, err
+}
+
+func TestSystemViewPicksUpNewDataAndKeepsSelection(t *testing.T) {
+	m, inv := commandModel(t)
+	c := &countingSystems{invalidatingFeed: inv}
+	m.feed = c
+	send(m, "3", "enter", "right", "right")
+	if c.reads != 1 || m.sysv.body != 2 {
+		t.Fatalf("reads = %d, body = %d", c.reads, m.sysv.body)
+	}
+	c.scanned = true
+	for m.frame%systemReloadEvery != systemReloadEvery-1 {
+		m.frame++
+	}
+	_, cmd := m.Update(tickMsg(t0))
+	for _, sub := range cmd().(tea.BatchMsg) {
+		if msg, ok := tryRun(sub); ok {
+			m.Update(msg)
+		}
+	}
+	if c.reads != 2 || !m.sysv.sys.Bodies[0].Scanned || m.sysv.body != 2 {
+		t.Fatalf("the open view should re-read quietly and keep the selection (reads=%d body=%d)", c.reads, m.sysv.body)
+	}
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m.Update(cmd())
+	if !slices.Contains(inv.keys, "systems/SOL") || c.reads != 3 || m.sysv.body != 2 {
+		t.Fatalf("r should drop the cached system and re-read, keeping the selection (keys=%v reads=%d)", inv.keys, c.reads)
+	}
+}
+
+func TestFailedReReadKeepsTheMap(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "3", "enter")
+	bodies := len(m.sysv.sys.Bodies)
+	m.systemLoaded(systemLoadedMsg{star: m.sysv.star, err: errors.New("HTTP 503")})
+	if len(m.sysv.sys.Bodies) != bodies || strings.Contains(screen(m), "HTTP 503") {
+		t.Fatal("a failed re-read should keep the last good map")
+	}
+}
+
+// tryRun runs a command only if it returns at once; the tick command sleeps, so it is skipped by type.
+func tryRun(cmd tea.Cmd) (tea.Msg, bool) {
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		_, isTick := msg.(tickMsg)
+		return msg, !isTick
+	case <-time.After(100 * time.Millisecond):
+		return nil, false
+	}
+}

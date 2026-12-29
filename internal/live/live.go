@@ -58,7 +58,7 @@ type Feed struct {
 	done   chan struct{}
 	poke   chan struct{}
 
-	lastUnlock string // newest blueprint.unlocked event seen; a newer one drops the cached blueprints
+	seen map[string]bool // event IDs from the last refresh; nil until the first one
 }
 
 // New returns a feed that starts fetching on the first Snapshot call.
@@ -369,7 +369,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	keep(err)
 	for _, e := range ev.Events {
 		s.Events = append(s.Events, game.Event{
-			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode,
+			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode, Star: e.Star,
 			Summary: eventSummary(e.Event, e.Payload), Detail: eventDetail(e.Event, e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, withoutMission(e.Payload)), Mission: mission(e.Payload),
 			MessageID: messageID(e.Payload),
 			CreatedAt: parseTime(e.CreatedAt),
@@ -379,7 +379,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	if len(s.Events) > 0 {
 		s.Sync.StreamCursor, s.Sync.EventsSeen = s.Events[0].ID, len(s.Events)
 	}
-	f.watchUnlocks(s.Events)
+	f.watchEvents(s.Events)
 	bp, err := fetch[blueprintsResp](ctx, f, "blueprints", "/v1/blueprints", nil, ttlBlueprints)
 	keep(err)
 	s.Blueprints = blueprints(bp)

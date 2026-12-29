@@ -205,6 +205,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.now = m.clock()
 		m.frame++
 		m.snap = m.feed.Snapshot(m.now)
+		if m.sysv != nil && !m.sysv.loading && m.frame%systemReloadEvery == 0 {
+			return m, tea.Batch(tick(), m.readSystem())
+		}
 		return m, tick()
 	case deviceLogsMsg:
 		m.logsLoaded(msg)

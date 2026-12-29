@@ -35,13 +35,23 @@ type systemLoadedMsg struct {
 	err  error
 }
 
+// systemReloadEvery is how often an open SYSTEM view re-reads its system: a free cache hit, until an event
+// such as scan.completed drops the cached entry and the next read fetches the new data.
+const systemReloadEvery = 60 // ticks, 15 s
+
 func (m *Model) openSystem(star string) tea.Cmd {
 	m.tab, m.sysv = tabStarmap, &systemView{star: star, loading: true}
+	return m.readSystem()
+}
+
+// readSystem loads the open system without resetting the view, so the selected body stays.
+func (m *Model) readSystem() tea.Cmd {
 	src, ok := m.feed.(SystemSource)
 	if !ok {
 		m.sysv.loading, m.sysv.err = false, "system details are not available from this data source yet"
 		return nil
 	}
+	star := m.sysv.star
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 		defer cancel()
@@ -55,9 +65,14 @@ func (m *Model) systemLoaded(msg systemLoadedMsg) {
 	if v == nil || v.star != msg.star {
 		return
 	}
-	v.loading, v.sys, v.err = false, msg.sys, ""
-	if msg.err != nil {
+	v.loading = false
+	switch {
+	case msg.err != nil && len(v.sys.Bodies) > 0:
+		return // a failed re-read keeps the last good map on screen
+	case msg.err != nil:
 		v.err = msg.err.Error()
+	default:
+		v.sys, v.err = msg.sys, ""
 	}
 	v.body = clamp(v.body, len(v.sys.Bodies))
 }
@@ -72,7 +87,10 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 	case "right", "l", "j", "down":
 		v.body = clamp(v.body+1, len(v.sys.Bodies))
 	case "r":
-		return m.openSystem(v.star)
+		if inv, ok := m.feed.(Invalidator); ok {
+			inv.Invalidate("systems/" + v.star)
+		}
+		return m.readSystem()
 	case "a":
 		return m.systemCommands()
 	case "tab", "shift+tab", "q", "ctrl+c":

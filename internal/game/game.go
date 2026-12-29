@@ -104,6 +104,7 @@ type Event struct {
 	Name       string
 	Category   string
 	DeviceCode string
+	Star       string
 	Summary    string
 	Detail     string      // full text for the message popup; may span many lines
 	Fields     [][2]string // extra label/value pairs shown in the popup header, in order
