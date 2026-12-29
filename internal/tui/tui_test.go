@@ -1291,3 +1291,19 @@ func TestEnterWhileDryRunningSendsNothing(t *testing.T) {
 		t.Fatal("a second enter during the dry run must not send")
 	}
 }
+
+func TestTransmissionHasNoRedundantKeyValueLine(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	m.snap.Events = []game.Event{{ID: "1", Name: "mining.retargeted", Category: "mining", DeviceCode: "A7555A7A",
+		Summary: "switched from rares to structural", Detail: "switched from rares to structural",
+		Fields:    [][2]string{{"star", "CORJORYX"}, {"location", "CORJORYX-BELT-1"}, {"new resource", "structural"}},
+		CreatedAt: t0}, {ID: "2", Name: "weird", Category: "x", Summary: "a=1 b=2", Fields: [][2]string{{"a", "1"}, {"b", "2"}}, CreatedAt: t0}}
+	send(m, "4", "enter")
+	if out := screen(m); strings.Count(out, "switched from rares to structural") != 1 || strings.Contains(out, "new_resource=") {
+		t.Fatal("the sentence should show once and no key=value line")
+	}
+	send(m, "esc", "j", "enter")
+	if strings.Contains(screen(m), "a=1 b=2") {
+		t.Fatal("a key=value summary repeats the fields and must not show in the popup")
+	}
+}

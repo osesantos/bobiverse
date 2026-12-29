@@ -121,7 +121,7 @@ func (m *Model) messageLines(textW int) []string {
 	head = append(head, headerFields(e, textW)...)
 	head = append(head, "")
 	body := e.Detail
-	if body == "" {
+	if body == "" && len(e.Fields) == 0 {
 		body = e.Summary
 	}
 	head = strings.Split(strings.Join(head, "\n"), "\n") // wrapped field values span several screen lines

@@ -371,7 +371,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	for _, e := range ev.Events {
 		s.Events = append(s.Events, game.Event{
 			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode,
-			Summary: eventSummary(e.Event, e.Payload), Detail: detail(e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, e.Payload),
+			Summary: eventSummary(e.Event, e.Payload), Detail: eventDetail(e.Event, e.Payload), Fields: fields(e.Replicant, e.Star, e.Location, e.Payload),
 			MessageID: messageID(e.Payload),
 			CreatedAt: parseTime(e.CreatedAt),
 		})
@@ -480,7 +480,7 @@ var sentences = map[string][]string{
 	"experience.gained":  {"+{amount} XP from {source}", "+{amount} XP"},
 	"mining.started":     {"mining {resource_type} at {site}", "mining {resource_type}"},
 	"mining.stopped":     {"stopped mining {resource_type}"},
-	"mining.retargeted":  {"now mining {resource_type}"},
+	"mining.retargeted":  {"switched from {old_resource} to {new_resource}", "now mining {new_resource}"},
 	"mining.relocated":   {"moved to {site}"},
 	"device.deployed":    {"deployed from {deployed_from}", "deployed"},
 	"device.stowed":      {"stowed in {stowed_in}", "stowed"},
@@ -493,14 +493,32 @@ var sentences = map[string][]string{
 	"scan.completed":     {"scan of {target} complete", "scan complete"},
 }
 
-// eventSummary phrases an event as a sentence, falling back to the generic summary.
-func eventSummary(name string, p map[string]any) string {
+// sentence phrases an event from its templates; false when none fits the payload.
+func sentence(name string, p map[string]any) (string, bool) {
 	for _, tmpl := range sentences[name] {
 		if s, ok := fill(tmpl, p); ok {
-			return s
+			return s, true
 		}
 	}
+	return "", false
+}
+
+// eventSummary phrases an event as a sentence, falling back to the generic summary.
+func eventSummary(name string, p map[string]any) string {
+	if s, ok := sentence(name, p); ok {
+		return s
+	}
 	return summary(p)
+}
+
+// eventDetail is the popup body: prose and nested values, else the sentence, else nothing,
+// because every simple value is already listed in the header fields.
+func eventDetail(name string, p map[string]any) string {
+	if d := detail(p); d != "" {
+		return d
+	}
+	s, _ := sentence(name, p)
+	return s
 }
 
 // fill replaces {key} with payload values; false when any key is missing or empty. Underscores read as spaces.
@@ -558,8 +576,8 @@ func isText(p map[string]any, k string) bool {
 func fields(replicantCode, star, location string, p map[string]any) [][2]string {
 	var out [][2]string
 	for _, kv := range [][2]string{{"replicant", replicantCode}, {"star", star}, {"location", location}} {
-		if kv[1] != "" {
-			out = append(out, kv)
+		if v := strings.TrimSpace(kv[1]); v != "" {
+			out = append(out, [2]string{kv[0], v})
 		}
 	}
 	keys := make([]string, 0, len(p))
@@ -567,12 +585,18 @@ func fields(replicantCode, star, location string, p map[string]any) [][2]string 
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	seen := map[string]bool{}
+	for _, kv := range out {
+		seen[kv[0]] = true
+	}
 	for _, k := range keys {
-		if isText(p, k) {
+		label := strings.ReplaceAll(k, "_", " ")
+		if isText(p, k) || seen[label] {
 			continue
 		}
 		if v, ok := scalar(p[k]); ok && v != "" {
-			out = append(out, [2]string{strings.ReplaceAll(k, "_", " "), v})
+			out = append(out, [2]string{label, v})
+			seen[label] = true
 		}
 	}
 	return out
@@ -611,7 +635,7 @@ func scalar(v any) (string, bool) {
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64), true
 	case string:
-		return v, true
+		return strings.TrimSpace(v), true
 	default:
 		return fmt.Sprint(v), true
 	}

@@ -347,3 +347,30 @@ func TestNewUnlockDropsCachedBlueprints(t *testing.T) {
 		t.Fatal("a newer unlock should drop the cached blueprints")
 	}
 }
+
+func TestRetargetedEventFromLiveScreenshot(t *testing.T) {
+	p := map[string]any{"availability": "high", "cycle_time_seconds": 66.0, "density": "dense", "location": "CORJORYX-BELT-1",
+		"location_type": "belt", "new_resource": "structural", "old_resource": "rares", "site": "CORJORYX-BELT-1-SITE-0"}
+	if got := eventSummary("mining.retargeted", p); got != "switched from rares to structural" {
+		t.Fatalf("summary = %q", got)
+	}
+	if got := eventDetail("mining.retargeted", p); got != "switched from rares to structural" {
+		t.Fatalf("without prose the detail should be the sentence, got %q", got)
+	}
+	if got := eventDetail("weird.event", map[string]any{"a": "1"}); got != "" {
+		t.Fatalf("no sentence and no prose means no detail, got %q", got)
+	}
+	f := fields("46B758F7", "CORJORYX\t", "CORJORYX-BELT-1", p)
+	n := 0
+	for _, kv := range f {
+		if kv[0] == "location" {
+			n++
+		}
+		if strings.ContainsAny(kv[1], "\t") {
+			t.Errorf("value %q still has a tab", kv[1])
+		}
+	}
+	if n != 1 {
+		t.Fatalf("location should appear once, got %d in %v", n, f)
+	}
+}
