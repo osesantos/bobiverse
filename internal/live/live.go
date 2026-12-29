@@ -61,6 +61,8 @@ type Feed struct {
 
 	seen map[string]bool // event IDs from the last refresh; nil until the first one
 
+	lastStar map[string]string // replicant code → the last star it was seen in
+
 	// Known remembers every star listed so far, so the map keeps sectors you have left; nil keeps none.
 	Known *localstate.KnownStars
 }
@@ -397,7 +399,8 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	for _, mr := range me.Replicants {
 		r, err := fetch[replicantResp](ctx, f, "replicants/"+mr.Code, "/v1/replicants/"+url.PathEscape(mr.Code), nil, ttlReplicant)
 		keep(err)
-		rep := game.Replicant{Code: mr.Code, Name: first(r.Name, mr.Name), Star: mr.Star, Location: r.Location, Activity: game.Idle, Hull: 1, Energy: game.Unknown}
+		rep := game.Replicant{Code: mr.Code, Name: first(r.Name, mr.Name), Star: mr.Star, Location: r.Location, Activity: game.Idle, Hull: 1, Energy: game.Unknown,
+			From: f.origin(mr.Code, mr.Star)}
 		if c, ok := capacity[r.HostedCode]; ok {
 			rep.Hull = c
 		}
@@ -456,6 +459,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 	}
 	applyDigests(s.Replicants, ev)
 	sort.SliceStable(s.Events, func(i, j int) bool { return s.Events[i].CreatedAt.After(s.Events[j].CreatedAt) })
+	originFromEvents(s.Replicants, s.Events)
 	if len(s.Events) > 0 {
 		s.Sync.StreamCursor, s.Sync.EventsSeen = s.Events[0].ID, len(s.Events)
 	}
@@ -481,6 +485,39 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 }
 
 // project scales star positions into the unit square the starmap draws.
+// origin tracks the last star each replicant was in. Mid-surge the API reports no star at all, so the star
+// it left is the last one seen; in a system there is no origin.
+func (f *Feed) origin(code, star string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if star != "" {
+		if f.lastStar == nil {
+			f.lastStar = map[string]string{}
+		}
+		f.lastStar[code] = star
+		return ""
+	}
+	return f.lastStar[code]
+}
+
+// originFromEvents fills the origin of replicants mid-surge that bobctl did not see leave (it was started
+// during the jump): the star its vessel's newest travel.departed event left from. travel.arrived carries no
+// star, so it cannot tell. events are newest first.
+func originFromEvents(reps []game.Replicant, events []game.Event) {
+	for i := range reps {
+		r := &reps[i]
+		host := slices.IndexFunc(r.Devices, func(d game.Device) bool { return d.Host })
+		if r.Star != "" || r.From != "" || r.Activity != game.Traveling || host < 0 {
+			continue
+		}
+		if j := slices.IndexFunc(events, func(e game.Event) bool {
+			return e.Name == "travel.departed" && e.DeviceCode == r.Devices[host].Code && e.Star != ""
+		}); j >= 0 {
+			r.From = events[j].Star
+		}
+	}
+}
+
 // remember merges the stars the API lists now into the ones seen before and returns them all.
 func (f *Feed) remember(st starsResp) starsResp {
 	if f.Known == nil {

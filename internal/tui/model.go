@@ -477,7 +477,7 @@ func (m *Model) starList() []starRow {
 	var from game.Star
 	ref := ""
 	if r, ok := m.selected(); ok {
-		ref = r.Star
+		ref = cmp.Or(r.Star, r.From)
 	}
 	for _, st := range m.snap.Stars {
 		if st.Designation == ref || ref == "" && st.Visited {

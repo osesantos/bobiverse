@@ -460,3 +460,31 @@ func TestStarsFromEarlierSectorsStayOnTheMap(t *testing.T) {
 		t.Fatalf("a star seen before should stay, at its position: %+v", stars)
 	}
 }
+
+func TestMidSurgeTheOriginIsTheLastStarSeen(t *testing.T) {
+	f := &Feed{}
+	if got := f.origin("46B758F7", "CORJORYX"); got != "" {
+		t.Fatalf("in a system there is no origin, got %q", got)
+	}
+	if got := f.origin("46B758F7", ""); got != "CORJORYX" {
+		t.Fatalf("mid-surge the API reports no star; the origin should be the last one seen, got %q", got)
+	}
+	f.origin("46B758F7", "KENUEL")
+	if got := f.origin("46B758F7", ""); got != "KENUEL" {
+		t.Fatalf("the next jump should start from the newest star, got %q", got)
+	}
+}
+
+func TestMidSurgeOriginFallsBackToTheLastArrival(t *testing.T) {
+	reps := []game.Replicant{{Code: "46B758F7", Activity: game.Traveling, Devices: []game.Device{{Code: "36D4711F", Host: true}}}}
+	events := []game.Event{ // as the API sends them: arrivals carry no star, departures the star left
+		{Name: "travel.departed", DeviceCode: "F36948C7", Star: "CORJORYX"},
+		{Name: "travel.departed", DeviceCode: "36D4711F", Star: "ALQUELIA"},
+		{Name: "travel.arrived", DeviceCode: "36D4711F"},
+		{Name: "travel.departed", DeviceCode: "36D4711F", Star: "HELKLEUS"},
+	}
+	originFromEvents(reps, events)
+	if reps[0].From != "ALQUELIA" {
+		t.Fatalf("the vessel's newest departure is where the surge started, got %q", reps[0].From)
+	}
+}

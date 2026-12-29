@@ -378,8 +378,11 @@ func (m *Model) starmapView(h int) string {
 		}
 		var here []string
 		for _, r := range m.snap.Replicants {
-			if r.Star == s.Designation {
+			switch {
+			case r.Star == s.Designation:
 				here = append(here, r.Name)
+			case r.Star == "" && r.From == s.Designation:
+				here = append(here, r.Name+" → "+cmp.Or(m.destStar(r), r.Destination))
 			}
 		}
 		name := fmt.Sprintf("%-12s", ansi.Truncate(s.Designation, 12, "…"))
@@ -413,7 +416,7 @@ func (m *Model) starfield(w, h int, target string) string {
 	occupied := map[string]bool{}
 	var ships [][2]int
 	for _, r := range m.snap.Replicants {
-		from, okFrom := byName[r.Star]
+		from, okFrom := byName[cmp.Or(r.Star, r.From)]
 		to, okTo := byName[m.destStar(r)]
 		if r.Task == nil || !okFrom || !okTo || from.Designation == to.Designation {
 			occupied[r.Star] = true

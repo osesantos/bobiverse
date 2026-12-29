@@ -77,6 +77,8 @@ type Replicant struct {
 	Devices  []Device
 	// Destination is where a travelling replicant is heading: a star or any location in one.
 	Destination string
+	// From is the star a replicant left, while mid-surge it is in no star (Star is empty).
+	From string
 }
 
 // Need is one requirement of a mission: how much of a resource is delivered and how much it takes.

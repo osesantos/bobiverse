@@ -2269,3 +2269,18 @@ func TestTravellingBetweenSystemsDrawsTheRoute(t *testing.T) {
 		t.Fatal("the replicant should move along the route as time passes")
 	}
 }
+
+func TestMidSurgeRouteStartsFromTheOrigin(t *testing.T) {
+	m, _ := commandModel(t)
+	galaxy(m)
+	r := &m.snap.Replicants[0]
+	home := r.Star
+	r.Star, r.Location, r.From = "", "", home
+	r.Activity, r.Destination = game.Traveling, "KENUEL"
+	r.Task = &game.Task{StartedAt: m.now.Add(-time.Minute), EndsAt: m.now.Add(time.Minute)}
+	send(m, "3")
+	out := ansi.Strip(screen(m))
+	if strings.Count(out, "▲") == 0 || !strings.Contains(out, "1.3 ly") || !strings.Contains(out, "Bob-1 →") {
+		t.Fatalf("mid-surge, the route and distances should start from the origin:\n%s", out)
+	}
+}
