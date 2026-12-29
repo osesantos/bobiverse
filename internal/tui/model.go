@@ -221,6 +221,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.systemLoaded(msg)
 	case cmdPreviewMsg, cmdSentMsg:
 		m.commandResult(msg)
+	case cmdSitesMsg:
+		m.sitesLoaded(msg)
 	case flushReadsMsg:
 		return m, m.flushReads()
 	case markedReadMsg:

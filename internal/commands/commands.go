@@ -36,6 +36,7 @@ const (
 	Text         ArgKind = iota // free text, such as a location code
 	Resource                    // one of Resources
 	ResourceList                // amounts such as "250 conductive, 100 silicates"
+	Site                        // a site designation; the TUI offers the known sites at the device's location
 )
 
 type Arg struct {
@@ -71,7 +72,7 @@ var Catalogue = []Command{
 	{Name: "recall", Summary: "Come home and stow", Scope: Device, Tier: Safe},
 	{Name: "start_mining", Summary: "Start mining a resource, or salvage from a site", Scope: Device, Tier: Safe,
 		Args: []Arg{{Name: "resource_type", Kind: Resource, Required: true},
-			{Name: "target", Hint: "site, e.g. SOL-4-SAL-1 · blank: any"}}},
+			{Name: "target", Kind: Site, Hint: "site, e.g. SOL-4-SAL-1 · blank: any"}}},
 	{Name: "retarget", Summary: "Switch the mined resource", Scope: Device, Tier: Safe,
 		Args: []Arg{{Name: "resource_type", Kind: Resource, Required: true}}},
 	{Name: "deactivate", Summary: "Stop what the device is doing (a searching drone loses its site)", Scope: Device, Tier: Safe},

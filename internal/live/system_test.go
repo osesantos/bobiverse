@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,5 +83,19 @@ func TestSystemIsCachedForTenMinutes(t *testing.T) {
 	_, _ = f.System(context.Background(), "CORJORYX")
 	if calls != 1 {
 		t.Fatalf("a system read within 10 minutes should come from the cache, calls = %d", calls)
+	}
+}
+
+func TestSystemKeepsSalvageSiteDesignations(t *testing.T) {
+	var r systemResp
+	payload := `{"planets": [{"designation": "SOL-4", "salvage": [
+		{"designation": "SOL-4-SAL-1", "name": "Wrecked Relay", "salvage_type": "wrecked_relay"},
+		{"site": "SOL-4-SAL-2"}, "SOL-4-SAL-3", {"salvage_type": "unnamed"}]}]}`
+	if err := json.Unmarshal([]byte(payload), &r); err != nil {
+		t.Fatal(err)
+	}
+	b := systemFrom("SOL", r).Bodies[0]
+	if b.Salvage != 4 || !slices.Equal(b.SalvageSites, []string{"SOL-4-SAL-1", "SOL-4-SAL-2", "SOL-4-SAL-3"}) {
+		t.Fatalf("salvage = %d %v", b.Salvage, b.SalvageSites)
 	}
 }

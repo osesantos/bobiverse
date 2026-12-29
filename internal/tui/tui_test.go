@@ -101,7 +101,7 @@ func (a *stubAccounts) Me(_ context.Context, token string) (replicant.Me, error)
 
 // drain runs a command chain synchronously, skipping timers and batches, like the Bubble Tea loop would.
 func drain(m *Model, cmd tea.Cmd) {
-	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && m.cmdp.busy) || (m.sysv != nil && (m.sysv.loading || len(m.sysv.fetching) > 0)) || (m.devp != nil && m.devp.loading) || (m.evp != nil && m.evp.loading)) {
+	for cmd != nil && (m.checking || (m.acct != nil && m.acct.busy) || (m.cmdp != nil && (m.cmdp.busy || m.cmdp.loadingSites)) || (m.sysv != nil && (m.sysv.loading || len(m.sysv.fetching) > 0)) || (m.devp != nil && m.devp.loading) || (m.evp != nil && m.evp.loading)) {
 		msg := cmd()
 		if batch, ok := msg.(tea.BatchMsg); ok {
 			for _, sub := range batch {
@@ -110,7 +110,7 @@ func drain(m *Model, cmd tea.Cmd) {
 			return
 		}
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg, locationEventsMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, cmdSitesMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg, locationEventsMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -1827,5 +1827,41 @@ func TestBeltShowsOneResourceListThatUpgradesInPlace(t *testing.T) {
 	delete(m.sysv.locs, belt)
 	if count() != 1 || strings.Contains(screen(m), "scarce → rich") || strings.Contains(screen(m), "reading details") {
 		t.Fatal("before its details arrive, a belt should show the system levels in the same place, without a loading line")
+	}
+}
+
+// salvageFeed puts two salvage sites where the idle mock drone B0C1E5A2 sits.
+type salvageFeed struct{ Feed }
+
+func (salvageFeed) System(context.Context, string) (game.System, error) {
+	return game.System{Star: "SOL", Bodies: []game.Body{{Designation: "SOL-BELT-1", Salvage: 2, SalvageSites: []string{"SOL-4-SAL-1", "SOL-4-SAL-2"}}}}, nil
+}
+
+func TestStartMiningPicksASalvageSite(t *testing.T) {
+	m, _ := commandModel(t)
+	m.feed = salvageFeed{m.feed}
+	send(m, "2", "enter", "j", "j", "j", "a", "s", "t", "a", "r", "t", "enter")
+	if out := screen(m); !strings.Contains(out, "◂ any site ▸") {
+		t.Fatalf("the site field should start on any site:\n%s", out)
+	}
+	send(m, "tab", "right")
+	if out := screen(m); !strings.Contains(out, "◂ SOL-4-SAL-1 ▸") {
+		t.Fatalf("→ should choose the first salvage site:\n%s", out)
+	}
+	send(m, "right", "right")
+	if got := m.cmdp.args()["target"]; got != "" {
+		t.Fatalf("choices should wrap back to any site, got %q", got)
+	}
+	send(m, "left", "enter")
+	if !strings.Contains(screen(m), `"target": "SOL-4-SAL-2"`) {
+		t.Fatalf("the review should send the chosen site:\n%s", screen(m))
+	}
+}
+
+func TestStartMiningTypesTheSiteWhenNoneAreKnown(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "enter", "j", "j", "j", "a", "s", "t", "a", "r", "t", "enter")
+	if out := screen(m); strings.Contains(out, "any site") || !strings.Contains(out, "SOL-4-SAL-1") {
+		t.Fatalf("with no known sites the field stays free text with its hint:\n%s", out)
 	}
 }

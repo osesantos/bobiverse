@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -30,7 +32,10 @@ type cmdPopup struct {
 	scope         commands.Scope
 	target, label string
 	replicantCode string
-	star          string            // the replicant's system, refreshed after a scan
+	star          string   // the replicant's system, refreshed after a scan
+	location      string   // where the device stands, for site choices
+	sites         []string // salvage sites known at location; empty keeps Site args as free text
+	loadingSites  bool
 	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
 	offset        int               // first visible line when the popup scrolls
 	entries       []cmdEntry
@@ -39,7 +44,7 @@ type cmdPopup struct {
 	pick          int
 
 	cmd     commands.Command
-	inputs  []textinput.Model // one per arg; Resource args use choice instead
+	inputs  []textinput.Model // one per arg; args with options use choice instead
 	choice  []int
 	focus   int
 	stage   cmdStage
@@ -139,7 +144,7 @@ func (m *Model) openCommands() {
 		if !ok {
 			return
 		}
-		p.scope, p.target, p.label = commands.Device, d.Code, d.Type+" "+d.Code
+		p.scope, p.target, p.label, p.location = commands.Device, d.Code, d.Type+" "+d.Code, d.Location
 		cmds = commands.For(commands.Device, d.Commands)
 	}
 	p.entries = p.sameTarget(cmds)
@@ -166,7 +171,7 @@ func (p *cmdPopup) choose(c commands.Command) tea.Cmd {
 func (p *cmdPopup) focusArg() tea.Cmd {
 	var cmd tea.Cmd
 	for i := range p.inputs {
-		if i == p.focus && p.cmd.Args[i].Kind != commands.Resource {
+		if i == p.focus && p.options(i) == nil {
 			cmd = p.inputs[i].Focus()
 		} else {
 			p.inputs[i].Blur()
@@ -175,11 +180,60 @@ func (p *cmdPopup) focusArg() tea.Cmd {
 	return cmd
 }
 
+// options lists the values ←/→ cycle through for arg i; nil means the arg is typed.
+func (p *cmdPopup) options(i int) []string {
+	switch k := p.cmd.Args[i].Kind; {
+	case k == commands.Resource:
+		return commands.Resources
+	case k == commands.Site && len(p.sites) > 0:
+		return append([]string{""}, p.sites...)
+	}
+	return nil
+}
+
+type cmdSitesMsg struct {
+	location string
+	sites    []string
+}
+
+// loadSites reads the device's system through the cache and offers its salvage sites to Site args.
+func (m *Model) loadSites() tea.Cmd {
+	p := m.cmdp
+	src, ok := m.feed.(SystemSource)
+	if !ok || p == nil || p.location == "" || !slices.ContainsFunc(p.cmd.Args, func(a commands.Arg) bool { return a.Kind == commands.Site }) {
+		return nil
+	}
+	star, loc := p.star, p.location
+	p.loadingSites = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		sys, _ := src.System(ctx, star)
+		i := slices.IndexFunc(sys.Bodies, func(b game.Body) bool { return b.Designation == loc })
+		if i < 0 {
+			return cmdSitesMsg{location: loc}
+		}
+		return cmdSitesMsg{location: loc, sites: sys.Bodies[i].SalvageSites}
+	}
+}
+
+func (m *Model) sitesLoaded(msg cmdSitesMsg) {
+	p := m.cmdp
+	if p == nil {
+		return
+	}
+	p.loadingSites = false
+	if p.stage == stageForm && p.location == msg.location {
+		p.sites = msg.sites
+		_ = p.focusArg()
+	}
+}
+
 func (p *cmdPopup) args() map[string]string {
 	out := map[string]string{}
 	for i, a := range p.cmd.Args {
-		if a.Kind == commands.Resource {
-			out[a.Name] = commands.Resources[p.choice[i]]
+		if opts := p.options(i); opts != nil {
+			out[a.Name] = opts[p.choice[i]]
 		} else {
 			out[a.Name] = p.inputs[i].Value()
 		}
@@ -219,7 +273,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			p.pick = 0
 		case "enter":
 			if len(vis) > 0 {
-				return p.pickEntry(vis[clamp(p.pick, len(vis))])
+				return tea.Batch(p.pickEntry(vis[clamp(p.pick, len(vis))]), m.loadSites())
 			}
 		default:
 			k = strings.ToLower(k)
@@ -229,7 +283,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 	case stageForm:
-		arg := p.cmd.Args[p.focus]
+		opts := p.options(p.focus)
 		switch {
 		case k == "tab" || k == "down":
 			p.focus = min(p.focus+1, len(p.inputs)-1)
@@ -237,10 +291,10 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 		case k == "shift+tab" || k == "up":
 			p.focus = max(p.focus-1, 0)
 			return p.focusArg()
-		case arg.Kind == commands.Resource && (k == "left" || k == "h"):
-			p.choice[p.focus] = (p.choice[p.focus] + len(commands.Resources) - 1) % len(commands.Resources)
-		case arg.Kind == commands.Resource && (k == "right" || k == "l" || k == "space"):
-			p.choice[p.focus] = (p.choice[p.focus] + 1) % len(commands.Resources)
+		case opts != nil && (k == "left" || k == "h"):
+			p.choice[p.focus] = (p.choice[p.focus] + len(opts) - 1) % len(opts)
+		case opts != nil && (k == "right" || k == "l" || k == "space"):
+			p.choice[p.focus] = (p.choice[p.focus] + 1) % len(opts)
 		case k == "enter" && p.focus < len(p.inputs)-1:
 			p.focus++
 			return p.focusArg()
@@ -251,7 +305,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			p.err, p.stage = "", stageReview
 			return m.startReview()
-		case arg.Kind != commands.Resource:
+		case opts == nil:
 			var cmd tea.Cmd
 			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
 			return cmd
@@ -415,8 +469,11 @@ func (m *Model) commandOverlay(h int) string {
 				label = sPrimary.Render(fmt.Sprintf("%-16s", a.Name))
 			}
 			value := p.inputs[i].View()
-			if a.Kind == commands.Resource {
-				value = sMuted.Render("◂ ") + sText.Render(commands.Resources[p.choice[i]]) + sMuted.Render(" ▸")
+			if a.Kind == commands.Site && p.loadingSites {
+				value = sInfo.Render("◐ reading sites…")
+			}
+			if opts := p.options(i); opts != nil {
+				value = sMuted.Render("◂ ") + sText.Render(cmp.Or(opts[p.choice[i]], "any site")) + sMuted.Render(" ▸")
 			}
 			lines = append(lines, label+value)
 		}

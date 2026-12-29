@@ -29,18 +29,19 @@ const (
 
 // Body is anything on the orbit line; belts span AU to AUOuter, the rest sit at AU.
 type Body struct {
-	Designation string
-	Name        string
-	Kind        BodyKind
-	Type        string
-	AU          float64
-	AUOuter     float64
-	Moons       int
-	Habitable   bool
-	Scanned     bool
-	Density     string
-	Resources   [][2]string // resource and its level, in a stable order
-	Salvage     int
+	Designation  string
+	Name         string
+	Kind         BodyKind
+	Type         string
+	AU           float64
+	AUOuter      float64
+	Moons        int
+	Habitable    bool
+	Scanned      bool
+	Density      string
+	Resources    [][2]string // resource and its level, in a stable order
+	Salvage      int
+	SalvageSites []string // designations, for the sites the API names
 }
 
 // Location is what GET /v1/locations/{code} adds for one body: physical facts, life, moons, resource sites,

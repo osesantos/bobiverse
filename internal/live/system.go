@@ -1,6 +1,7 @@
 package live
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"slices"
@@ -79,7 +80,7 @@ func systemFrom(star string, r systemResp) game.System {
 	}
 	for _, p := range r.Planets {
 		s.Bodies = append(s.Bodies, game.Body{Designation: p.Designation, Name: p.Name, Kind: game.Planet, Type: p.Type,
-			AU: p.AU, Moons: p.Moons, Habitable: p.Habitable, Scanned: p.Scanned, Salvage: len(p.Salvage)})
+			AU: p.AU, Moons: p.Moons, Habitable: p.Habitable, Scanned: p.Scanned, Salvage: len(p.Salvage), SalvageSites: siteNames(p.Salvage)})
 	}
 	for _, b := range r.AsteroidBelt.Belts {
 		body := game.Body{Designation: b.Designation, Kind: game.Belt, Type: "asteroid belt", AU: b.Inner, AUOuter: b.Outer, Density: b.Density, Scanned: true}
@@ -132,4 +133,19 @@ func (f *Feed) System(ctx context.Context, star string) (game.System, error) {
 		return game.System{}, err
 	}
 	return systemFrom(star, r), err
+}
+
+// siteNames reads salvage designations leniently: the entry shape is undocumented, so objects and plain strings both count.
+func siteNames(entries []any) []string {
+	var out []string
+	for _, e := range entries {
+		name, _ := e.(string)
+		if o, ok := e.(map[string]any); ok {
+			name = cmp.Or(str(o, "designation"), str(o, "site"))
+		}
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
