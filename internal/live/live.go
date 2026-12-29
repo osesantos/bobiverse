@@ -476,25 +476,82 @@ func textField(p map[string]any, keys []string) string {
 
 // sentences phrase common events for the COMMS list; the first template whose fields are all present wins.
 var sentences = map[string][]string{
-	"experience.gained":        {"+{amount} XP from {source}", "+{amount} XP"},
-	"mining.started":           {"mining {resource_type} at {site}", "mining {resource_type}"},
-	"mining.stopped":           {"stopped mining {resource_type}"},
-	"mining.retargeted":        {"switched from {old_resource} to {new_resource}", "now mining {new_resource}"},
-	"mining.relocated":         {"moved to {site}"},
-	"mining.resource_depleted": {"{resource_type} ran out at {site} after {quantity_mined} mined", "{resource_type} ran out at {site}"},
-	"site.depleted":            {"{site} is depleted"},
-	"salvage.depleted":         {"salvage at {location} is depleted"},
-	"device.deployed":          {"deployed from {deployed_from}", "deployed"},
-	"device.stowed":            {"stowed in {stowed_in}", "stowed"},
-	"travel.departed":          {"{travel_type} to {destination}, arriving in {travel_time_seconds|dur}", "{travel_type} to {destination}"},
-	"travel.arrived":           {"arrived at {destination} from {origin}", "arrived at {destination}"},
-	"travel.cancelled":         {"travel to {destination} cancelled"},
-	"event.discovered":         {"event found at {location}: {title}", "event found: {title}"},
-	"blueprint.unlocked":       {"{device_type} blueprint unlocked ({source})", "{device_type} blueprint unlocked"},
-	"print.started":            {"printing {device_type}"},
-	"print.completed":          {"{device_type} printed"},
-	"scan.started":             {"scanning {scan_type} {scan_target}, done in {eta_seconds|dur}", "scanning {scan_type} {scan_target}", "scanning {scan_target}"},
-	"scan.completed":           {"{scan_type} {scan_target} scanned", "{scan_target} scanned", "scan complete"},
+	"ami.adopted":                   {"adopted {devices|count} devices"},
+	"ami.assembling":                {"assembling {assembling_count} devices at {destination}"},
+	"ami.launched":                  {"launched {devices_deployed} devices · directive {directive_status}", "launched {devices_deployed} devices"},
+	"ami.released":                  {"released {devices|count} devices"},
+	"ami.withdrawn":                 {"recalled {devices_recalled} devices"},
+	"blueprint.unlocked":            {"{device_type} blueprint unlocked ({source})", "{device_type} blueprint unlocked"},
+	"device.attached":               {"attached to {target_type|words} {target_code}"},
+	"device.commented":              {"{replicant_name} commented at {location}: {comment}"},
+	"device.compacting":             {"compacting, ready at {completes_at|clock}", "compacting"},
+	"device.decommissioned":         {"decommissioned · recovered {resources_recovered|res}", "decommissioned"},
+	"device.deployed":               {"deployed from {deployed_from}", "deployed"},
+	"device.detached":               {"detached from {target_type|words} {target_code}"},
+	"device.discovered":             {"found a {device_type|words} ({device_code})"},
+	"device.stowed":                 {"stowed in {stowed_in}", "stowed"},
+	"device.unfurling":              {"unfurling, ready at {completes_at|clock}", "unfurling"},
+	"directive.cleared":             {"{previous_directive|words} directive cleared", "directive cleared"},
+	"directive.completed":           {"{directive|words} directive completed"},
+	"directive.paused":              {"{directive|words} directive paused"},
+	"directive.resumed":             {"{directive|words} directive resumed"},
+	"directive.set":                 {"{directive|words} directive set"},
+	"diversion.activated":           {"propulsor locked onto {object_designation} ({size_class})", "propulsor locked onto {object_designation}"},
+	"diversion.deactivated":         {"propulsor {device_code} deactivated", "propulsor deactivated"},
+	"diversion.diverted":            {"{object_designation} {outcome}"},
+	"diversion.impacted":            {"{object_designation} impacted"},
+	"event.completed":               {"{event_type|words} at {location} completed · tier {tier}", "{event_type|words} completed"},
+	"event.discovered":              {"event found at {location}: {title}", "event found: {title}"},
+	"experience.gained":             {"+{amount} XP from {source}", "+{amount} XP"},
+	"hub.activated":                 {"system hub active at {location}"},
+	"hub.destroyed":                 {"system hub at {location} destroyed"},
+	"hub.maintained":                {"hub repaired to {capacity}% · used {resources_consumed|res}", "hub repaired to {capacity}%"},
+	"megastructure.contributed":     {"{accepted_count} devices contributed to {megastructure_designation}"},
+	"mining.relocated":              {"moved from {old_site} to {new_site}", "moved to {new_site}"},
+	"mining.resource_depleted":      {"{resource_type} ran out at {site} after {quantity_mined} mined", "{resource_type} ran out at {site}"},
+	"mining.retargeted":             {"switched from {old_resource} to {new_resource}", "now mining {new_resource}"},
+	"mining.started":                {"mining {resource_type} at {site}", "mining {resource_type}"},
+	"mining.stopped":                {"stopped mining {resource_type} after {quantity_mined} mined", "stopped mining {resource_type}"},
+	"multiplayer.replicant_entered": {"{replicant_name} entered the system"},
+	"multiplayer.replicant_left":    {"{replicant_name} left the system"},
+	"print.completed":               {"{device_type} printed"},
+	"print.started":                 {"printing {device_type}"},
+	"prospect.completed":            {"prospect from {origin} found {stars_generated} stars"},
+	"relay.activated":               {"FTL relay active at {location}"},
+	"replicant.transferred":         {"matrix moved from {old_host} to {new_host}"},
+	"salvage.depleted":              {"salvage {site} is depleted", "salvage at {location} is depleted"},
+	"salvage.discovered":            {"salvage found at {location}: {name}", "salvage found at {location}"},
+	"scan.completed":                {"{scan_type} {scan_target} scanned", "{scan_target} scanned", "scan complete"},
+	"scan.started":                  {"scanning {scan_type} {scan_target}, done in {eta_seconds|dur}", "scanning {scan_type} {scan_target}", "scanning {scan_target}"},
+	"search.completed":              {"search of {search_target} complete"},
+	"search.started":                {"searching {search_target}, done in {eta_seconds|dur}", "searching {search_target}"},
+	"simulation.abandoned":          {"simulation {scenario_code|words} abandoned"},
+	"simulation.completed":          {"simulation {scenario_code|words} completed in {score_seconds|dur}", "simulation {scenario_code|words} completed"},
+	"simulation.expired":            {"simulation {scenario_code|words} expired"},
+	"simulation.started":            {"simulation {scenario_code|words} started at {starting_star}", "simulation {scenario_code|words} started"},
+	"site.depleted":                 {"{site} is depleted"},
+	"story.awakened":                {"{new_replicant_name} awakened ({new_replicant_code})"},
+	"story.hint":                    {"hint: {hint|words} at {planet}", "hint: {hint|words}"},
+	"system.body_renamed":           {"{designation} renamed {new_name}"},
+	"system.devices_halted":         {"{devices_halted} devices halted in {star}"},
+	"system.entry_point_set":        {"entry point of {star} set to {entry_point}"},
+	"system.impact_warning":         {"impact warning: object heading for {destination}, impact at {impact_eta|clock}", "impact warning at {destination}"},
+	"system.object_diverted":        {"{object_designation} diverted away from {impact_target}"},
+	"system.object_off_target":      {"{object_designation} pushed off course from {impact_target}"},
+	"teleport.completed":            {"teleported to {destination_star}"},
+	"teleport.failed":               {"teleport failed: {reason}"},
+	"teleport.started":              {"teleporting from {source_star} to {destination_star}"},
+	"trade.completed":               {"{trade_name} traded as {role} · {remaining_stock} left", "{trade_name} traded as {role}"},
+	"trade.created":                 {"{name} listed · {stock} in stock", "{name} listed"},
+	"trade.deleted":                 {"{name} removed · {remaining_stock} returned", "{name} removed"},
+	"transport.collected":           {"collected {resources|res}", "collected {total}"},
+	"transport.delivered":           {"delivered {resources|res}", "delivered {total}"},
+	"travel.arrived":                {"arrived at {destination} from {origin}", "arrived at {destination}"},
+	"travel.cancelled":              {"travel to {destination} cancelled", "travel cancelled"},
+	"travel.departed":               {"{travel_type} to {destination}, arriving in {travel_time_seconds|dur}", "{travel_type} to {destination}"},
+	"triangulation.complete":        {"triangulation of {signature} complete"},
+	"triangulation.failed":          {"triangulation of {signature} failed: {reason|words}"},
+	"triangulation.started":         {"triangulating {signature}, done at {completes_at|clock}", "triangulating {signature}"},
 }
 
 // sentence phrases an event from its templates; false when none fits the payload.
@@ -533,8 +590,8 @@ func eventDetail(name string, p map[string]any) string {
 	return s
 }
 
-// fill replaces {key} with payload values, and {key|dur} with seconds as a duration such as "3m 20s";
-// false when any key is missing or empty.
+// fill replaces {key} with payload values, formatted by an optional |kind (see format);
+// false when any key is missing or empty, so the next template is tried.
 func fill(tmpl string, p map[string]any) (string, bool) {
 	var b strings.Builder
 	for {
@@ -544,17 +601,16 @@ func fill(tmpl string, p map[string]any) (string, bool) {
 			return b.String(), true
 		}
 		end := strings.IndexByte(tmpl[open:], '}')
-		key, format, _ := strings.Cut(tmpl[open+1:open+end], "|")
+		key, kind, _ := strings.Cut(tmpl[open+1:open+end], "|")
 		v, ok := scalar(p[key])
-		if !ok || v == "" {
+		if kind == "count" || kind == "res" {
+			v, ok = "", p[key] != nil
+		}
+		if !ok || (v == "" && kind == "") {
 			return "", false
 		}
-		if format == "dur" {
-			secs, isNum := p[key].(float64)
-			if !isNum {
-				return "", false
-			}
-			v = game.Duration(time.Duration(secs+0.5) * time.Second)
+		if v, ok = format(p[key], v, kind); !ok {
+			return "", false
 		}
 		if key == "travel_type" {
 			v = strings.ReplaceAll(v, "_", " ")
@@ -562,6 +618,40 @@ func fill(tmpl string, p map[string]any) (string, bool) {
 		b.WriteString(tmpl[:open] + v)
 		tmpl = tmpl[open+end+1:]
 	}
+}
+
+// format applies a template's |kind to a payload value: dur (seconds as "3m 20s"), clock (a time as "15:22"),
+// words (snake_case as words), count (items in a list or map), res (a resource map as "200 structural, 50 volatiles").
+func format(raw any, v, kind string) (string, bool) {
+	switch kind {
+	case "":
+		return v, true
+	case "dur":
+		secs, ok := raw.(float64)
+		return game.Duration(time.Duration(secs+0.5) * time.Second), ok
+	case "clock":
+		t := parseTime(v)
+		return t.Local().Format("15:04"), !t.IsZero()
+	case "words":
+		return strings.ReplaceAll(v, "_", " "), v != ""
+	case "count":
+		switch x := raw.(type) {
+		case []any:
+			return strconv.Itoa(len(x)), len(x) > 0
+		case map[string]any:
+			return strconv.Itoa(len(x)), len(x) > 0
+		}
+	case "res":
+		m, _ := raw.(map[string]any)
+		parts := make([]string, 0, len(m))
+		for _, r := range resourceOrder(m) {
+			if n, _ := scalar(m[r]); n != "" && n != "0" {
+				parts = append(parts, n+" "+r)
+			}
+		}
+		return strings.Join(parts, ", "), len(parts) > 0
+	}
+	return "", false
 }
 
 // summary is the one-line form for the COMMS list: a heading, else the first body line, else key=value pairs.
