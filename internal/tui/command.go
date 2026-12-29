@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -36,6 +37,7 @@ type cmdPopup struct {
 	location      string   // where the device stands, for site choices
 	sites         []string // salvage and resource sites known at location; empty keeps Site args as free text
 	loadingSites  bool
+	places        []string          // locations in the system, for Place args
 	units         []string          // your other devices in the system, most damaged first, for DeviceCode args
 	unitLabels    map[string]string // device type and condition, by code
 	stock         map[string]int    // collect_resources: stock where the device stands; nil keeps the text field
@@ -204,6 +206,8 @@ func (p *cmdPopup) options(i int) []string {
 		return append([]string{""}, p.sites...)
 	case k == commands.DeviceCode && len(p.units) > 0:
 		return p.units
+	case k == commands.Place && len(p.places) > 0:
+		return p.places
 	case len(p.cmd.Args[i].Choices) > 0:
 		return p.cmd.Args[i].Choices
 	}
@@ -345,6 +349,8 @@ func (p *cmdPopup) updateRows(k string) bool {
 type cmdSitesMsg struct {
 	location string
 	sites    []string
+	places   []string
+	labels   map[string]string
 }
 
 // loadSites offers Site args the salvage sites the system lists at the device's location, then the location's
@@ -352,7 +358,10 @@ type cmdSitesMsg struct {
 func (m *Model) loadSites() tea.Cmd {
 	p := m.cmdp
 	src, ok := m.feed.(SystemSource)
-	if !ok || p == nil || p.location == "" || !slices.ContainsFunc(p.cmd.Args, func(a commands.Arg) bool { return a.Kind == commands.Site }) {
+	has := func(k commands.ArgKind) bool {
+		return slices.ContainsFunc(p.cmd.Args, func(a commands.Arg) bool { return a.Kind == k })
+	}
+	if !ok || p == nil || !(has(commands.Site) && p.location != "" || has(commands.Place) && p.star != "") {
 		return nil
 	}
 	star, loc := p.star, p.location
@@ -365,14 +374,15 @@ func (m *Model) loadSites() tea.Cmd {
 		if i := slices.IndexFunc(sys.Bodies, func(b game.Body) bool { return b.Designation == loc }); i >= 0 {
 			sites = sys.Bodies[i].SalvageSites
 		}
-		if ls, ok := src.(LocationSource); ok {
+		places, labels := systemPlaces(sys, loc)
+		if ls, ok := src.(LocationSource); ok && loc != "" && has(commands.Site) {
 			l, _ := ls.Location(ctx, loc)
 			sites = slices.Clone(sites)
 			for _, s := range l.Sites {
 				sites = append(sites, s.Code)
 			}
 		}
-		return cmdSitesMsg{location: loc, sites: sites}
+		return cmdSitesMsg{location: loc, sites: sites, places: places, labels: labels}
 	}
 }
 
@@ -384,7 +394,53 @@ func (m *Model) sitesLoaded(msg cmdSitesMsg) {
 	p.loadingSites = false
 	if p.stage == stageForm && p.location == msg.location {
 		p.sites = msg.sites
+		p.usePlaces(msg.places, msg.labels)
 		_ = p.focusArg()
+	}
+}
+
+// systemPlaces lists where a device can go in sys, outwards from the star, with a label for each.
+func systemPlaces(sys game.System, here string) ([]string, map[string]string) {
+	var places []string
+	labels := map[string]string{}
+	add := func(code, label string) {
+		if code != "" && !slices.Contains(places, code) {
+			if code == here {
+				label += " · here"
+			}
+			places, labels[code] = append(places, code), label
+		}
+	}
+	add(sys.EntryPoint, "entry point")
+	for _, b := range sys.Bodies {
+		label := cmp.Or(b.Type, string(b.Kind))
+		if b.AU > 0 {
+			label += fmt.Sprintf(" · %.2f AU", b.AU)
+		}
+		add(b.Designation, label)
+	}
+	return places, labels
+}
+
+// usePlaces turns Place args into choices, keeping a prefilled destination (such as one picked on SYSTEM) selected.
+func (p *cmdPopup) usePlaces(places []string, labels map[string]string) {
+	if len(places) == 0 {
+		return
+	}
+	if p.unitLabels == nil {
+		p.unitLabels = map[string]string{}
+	}
+	maps.Copy(p.unitLabels, labels)
+	for i, a := range p.cmd.Args {
+		if a.Kind != commands.Place {
+			continue
+		}
+		v := strings.TrimSpace(p.inputs[i].Value())
+		if v != "" && !slices.Contains(places, v) {
+			places = append([]string{v}, places...)
+		}
+		p.places = places
+		p.choice[i] = max(slices.Index(places, v), 0)
 	}
 }
 
@@ -641,8 +697,8 @@ func (m *Model) commandOverlay(h int) string {
 				continue
 			}
 			value := p.inputs[i].View()
-			if a.Kind == commands.Site && p.loadingSites {
-				value = sInfo.Render("◐ reading sites…")
+			if (a.Kind == commands.Site || a.Kind == commands.Place) && p.loadingSites {
+				value = sInfo.Render("◐ reading locations…")
 			}
 			if opts := p.options(i); opts != nil {
 				v := opts[p.choice[i]]

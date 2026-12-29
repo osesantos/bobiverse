@@ -301,13 +301,17 @@ func (m *Model) fleetView(h int) string {
 		return m.deviceOverlay(h)
 	}
 	r, _ := m.selected()
-	dev := []string{sMuted.Render(fmt.Sprintf("    %-9s %-16s %-6s  %-22s %-12s %s", "CODE", "TYPE", "", "LOCATION", "RESOURCE", "TASK"))}
+	typeW := 16
+	for _, d := range r.Devices {
+		typeW = max(typeW, len(d.Type))
+	}
+	dev := []string{sMuted.Render(fmt.Sprintf("    %-9s %-*s %-6s  %-22s %-12s %s", "CODE", typeW, "TYPE", "", "LOCATION", "RESOURCE", "TASK"))}
 	for i, d := range r.Devices {
 		host := "      "
 		if d.Host {
 			host = sPrimary.Render("⬢ host")
 		}
-		row := fmt.Sprintf("%s %-9s %-16s %s  %-22s %s %s", activityGlyph(string(d.Activity)), d.Code, d.Type, host, d.Location,
+		row := fmt.Sprintf("%s %-9s %-*s %s  %-22s %s %s", activityGlyph(string(d.Activity)), d.Code, typeW, d.Type, host, d.Location,
 			sMuted.Render(fmt.Sprintf("%-12s", d.Resource)), m.taskCell(d.Task))
 		if m.fleetDev && i == clamp(m.devSel, len(r.Devices)) {
 			row = sSel.Render("▸ ") + row

@@ -44,6 +44,7 @@ const (
 	ResourceNames                // resources in priority order, such as "carbon, rares"
 	Ratios                       // shares such as "0.5 structural, 0.25 conductive"
 	Bool                         // yes or no
+	Place                        // a location in the device's system; the TUI offers the system's bodies
 )
 
 type Arg struct {
@@ -108,7 +109,7 @@ var Catalogue = []Command{
 		Args: []Arg{{Name: "resource_type", Kind: Resource, Required: true}}},
 	{Name: "deactivate", Summary: "Stop what the device is doing (a searching drone loses its site)", Scope: Device, Tier: Safe},
 	{Name: "travel", Summary: "Fly the device to a location in this system", Scope: Device, Tier: Costly, Preview: true,
-		Args: []Arg{{Name: "destination", Required: true, Hint: "CORJORYX-2, or a belt such as CORJORYX-BELT-1"}}},
+		Args: []Arg{{Name: "destination", Kind: Place, Required: true, Hint: "CORJORYX-2, or a belt such as CORJORYX-BELT-1"}}},
 	{Name: "scan", Summary: "Scan the planet, moon or belt the drone is at", Scope: Device, Tier: Safe},
 	{Name: "collect_resources", Summary: "Load resources from this location into the cargo hold", Scope: Device, Tier: Safe,
 		Args: []Arg{{Name: "resources", Kind: ResourceList, Required: true, Hint: "250 conductive, 100 silicates"}}},
@@ -128,17 +129,17 @@ var Catalogue = []Command{
 	{Name: "clear_directive", Summary: "Drop the current directive", Scope: Device, Tier: Safe},
 
 	setDirective("transport", "delivery", "Move exact amounts from one place to another, then stop",
-		Arg{Name: "collect", Required: true, Key: cfg("route.collect"), Hint: "SOL-BELT-1"},
-		Arg{Name: "deliver", Required: true, Key: cfg("route.deliver"), Hint: "SOL-3-L4"},
+		Arg{Name: "collect", Kind: Place, Required: true, Key: cfg("route.collect"), Hint: "SOL-BELT-1"},
+		Arg{Name: "deliver", Kind: Place, Required: true, Key: cfg("route.deliver"), Hint: "SOL-3-L4"},
 		Arg{Name: "requirement", Kind: ResourceList, Required: true, Key: cfg("requirement"), Hint: "250 conductive, 100 silicates"}),
 	setDirective("transport", "shuttle", "Keep moving everything between two places in this system",
-		Arg{Name: "collect", Required: true, Key: cfg("collect"), Hint: "SOL-BELT-1"},
-		Arg{Name: "deliver", Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
+		Arg{Name: "collect", Kind: Place, Required: true, Key: cfg("collect"), Hint: "SOL-BELT-1"},
+		Arg{Name: "deliver", Kind: Place, Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
 	setDirective("transport", "ferry", "Shuttle between systems linked by FTL",
 		Arg{Name: "collect", Required: true, Key: cfg("collect"), Hint: "TARAZEDAR-BELT-1"},
 		Arg{Name: "deliver", Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
 	setDirective("transport", "consolidate", "Sweep resources from the whole system to one place",
-		Arg{Name: "deliver", Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
+		Arg{Name: "deliver", Kind: Place, Required: true, Key: cfg("deliver"), Hint: "SOL-3-L4"}, priorityArg),
 	setDirective("mining", "gather_resources", "Mine exact amounts, then stop (drones at one location)",
 		Arg{Name: "amounts", Kind: ResourceList, Required: true, Key: "configuration", Hint: "60 structural, 30 conductive"}),
 	setDirective("mining", "gather_evenly", "Spread the drones evenly over the resources"),
@@ -146,7 +147,7 @@ var Catalogue = []Command{
 		Arg{Name: "ratios", Kind: Ratios, Required: true, Key: "configuration", Hint: "0.5 structural, 0.25 conductive"}),
 	setDirective("mining", "deplete_smallest", "Mine the scarcest resource first"),
 	setDirective("mining", "gather_salvage", "Send every drone to a salvage location until it is empty",
-		Arg{Name: "location", Required: true, Key: cfg("location"), Hint: "CORJORYX-1"}, recallArg),
+		Arg{Name: "location", Kind: Place, Required: true, Key: cfg("location"), Hint: "CORJORYX-1"}, recallArg),
 	setDirective("survey", "survey_system", "Scan the planets and moons of this system",
 		Arg{Name: "planets", Key: cfg("planets"), Choices: []string{"all", "none"}},
 		Arg{Name: "moons", Key: cfg("moons"), Choices: []string{"all", "none"}}, recallArg),

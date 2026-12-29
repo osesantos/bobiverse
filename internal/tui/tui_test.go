@@ -2029,15 +2029,53 @@ func TestSetDirectiveFromTheMenu(t *testing.T) {
 	for _, r := range "gather_salvage" {
 		send(m, string(r))
 	}
-	send(m, "enter")
-	m.cmdp.inputs[0].SetValue("CORJORYX-1")
+	send(m, "enter", "right")
+	place := m.cmdp.places[1]
 	send(m, "down", "right", "enter")
 	if !strings.Contains(screen(m), `"directive": "gather_salvage"`) {
 		t.Fatalf("review should show the directive:\n%s", screen(m))
 	}
 	send(m, "y")
 	p := stub(m).posts
-	if len(p) != 1 || p[0].path != "/v1/devices/MC91FF22" || fmt.Sprint(p[0].body) != "map[command:set_directive configuration:map[location:CORJORYX-1 recall:false] directive:gather_salvage]" {
+	if len(p) != 1 || p[0].path != "/v1/devices/MC91FF22" || fmt.Sprint(p[0].body) != "map[command:set_directive configuration:map[location:"+place+" recall:false] directive:gather_salvage]" {
 		t.Fatalf("posts = %+v", p)
+	}
+}
+
+func TestDeviceTravelOffersTheSystemsLocations(t *testing.T) {
+	m, _ := commandModel(t)
+	r := m.snap.Replicants[0]
+	send(m, "2", "enter")
+	m.devSel = slices.IndexFunc(r.Devices, func(d game.Device) bool { return d.Code == "B0C1E5A2" })
+	send(m, "a", "t", "r", "a", "v", "enter")
+	if len(m.cmdp.places) < 3 {
+		t.Fatalf("travel should list the system's locations, got %v", m.cmdp.places)
+	}
+	out := screen(m)
+	if !strings.Contains(out, "◂ "+m.cmdp.places[0]) || !strings.Contains(out, "entry point") {
+		t.Fatalf("the destination should be a labelled choice:\n%s", out)
+	}
+	send(m, "right")
+	if got := m.cmdp.args()["destination"]; got != m.cmdp.places[1] {
+		t.Fatalf("→ should pick the next location, got %q", got)
+	}
+}
+
+func TestDeviceColumnsStayAlignedWithLongTypes(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	r := &m.snap.Replicants[0]
+	r.Devices = append(r.Devices, game.Device{Code: "B448D4AC", Type: "maintenance_drone", Location: "SOL-BELT-1"})
+	send(m, "2", "enter")
+	col := -1
+	for _, line := range strings.Split(ansi.Strip(screen(m)), "\n") {
+		if i := strings.Index(line, r.Location); i >= 0 && strings.Contains(line, "drone") {
+			if col >= 0 && ansi.StringWidth(line[:i]) != col {
+				t.Fatalf("the location column moved:\n%s", line)
+			}
+			col = ansi.StringWidth(line[:i])
+		}
+	}
+	if col < 0 {
+		t.Fatal("no device rows found")
 	}
 }
