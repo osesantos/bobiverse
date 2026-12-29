@@ -2169,3 +2169,44 @@ func TestReleaseWithoutDigestsStillOffersDevices(t *testing.T) {
 		t.Fatalf("with no digest, release should offer the devices unticked:\n%s", out)
 	}
 }
+
+// galaxy gives the model three stars at known distances from the replicants' star.
+func galaxy(m *Model) {
+	home := m.snap.Replicants[0].Star
+	m.snap.Stars = []game.Star{
+		{Designation: "FAR", LX: 9, LY: 0, Explored: true},
+		{Designation: home, LX: 0, LY: 0, Visited: true, Explored: true},
+		{Designation: "KENUEL", LX: 1.2, LY: 0.5},
+	}
+}
+
+func TestStarmapListsEveryStarNearestFirstWithDistance(t *testing.T) {
+	m, _ := commandModel(t)
+	galaxy(m)
+	send(m, "3")
+	out := ansi.Strip(screen(m))
+	home, near, far := strings.Index(out, m.snap.Replicants[0].Star+" "), strings.Index(out, "KENUEL"), strings.Index(out, "FAR ")
+	if home < 0 || near < 0 || far < 0 || !(home < near && near < far) {
+		t.Fatalf("stars should be listed nearest first:\n%s", out)
+	}
+	if !strings.Contains(out, "1.3 ly") || !strings.Contains(out, "9.0 ly") {
+		t.Fatal("each star should show its distance")
+	}
+}
+
+func TestTravelToAnotherSystemFromTheStarmap(t *testing.T) {
+	m, _ := commandModel(t)
+	galaxy(m)
+	send(m, "3", "down", "enter")
+	if m.sysv != nil || !strings.Contains(screen(m), "uncharted") {
+		t.Fatal("enter on an uncharted star should explain instead of opening a system")
+	}
+	send(m, "a")
+	if m.cmdp == nil || !strings.Contains(screen(m), "KENUEL") || !strings.Contains(screen(m), "1.3 ly") {
+		t.Fatal("a on a star should offer travel there, with the distance")
+	}
+	send(m, "enter")
+	if got := m.cmdp.args()["destination"]; got != "KENUEL" {
+		t.Fatalf("destination should be the star, got %q", got)
+	}
+}

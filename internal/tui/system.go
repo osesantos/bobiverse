@@ -172,19 +172,33 @@ func (m *Model) systemCommands() tea.Cmd {
 		return nil
 	}
 	dest := v.sys.Bodies[v.body].Designation
+	m.travelMenu(dest, v.star, "")
+	if !v.sys.Scanned {
+		for _, r := range m.snap.Replicants {
+			if i := slices.IndexFunc(commands.Catalogue, func(c commands.Command) bool { return c.Name == "scan" && c.Scope == commands.Replicant }); i >= 0 && r.Star == v.star {
+				m.cmdp.entries = append(m.cmdp.entries, cmdEntry{cmd: commands.Catalogue[i], target: r.Code, label: r.Name + " (system not scanned)", replicantCode: r.Code, star: r.Star})
+			}
+		}
+	}
+	return nil
+}
+
+// travelMenu offers travel to dest for every unit that can get there, units already in destStar first.
+// Between systems only replicants and surge-capable devices can go.
+func (m *Model) travelMenu(dest, destStar, note string) tea.Cmd {
+	if why := m.canCommand(); why != "" {
+		m.flash(fmt.Errorf("%s", why), "")
+		return nil
+	}
 	travel := map[commands.Scope]commands.Command{}
-	var scan *commands.Command
 	for _, c := range commands.Catalogue {
 		if c.Name == "travel" {
 			travel[c.Scope] = c
 		}
-		if c.Name == "scan" && c.Scope == commands.Replicant {
-			scan = &c
-		}
 	}
-	var here, away, extra []cmdEntry
+	var here, away []cmdEntry
 	add := func(e cmdEntry, star string) {
-		if star == v.star {
+		if star == destStar {
 			here = append(here, e)
 		} else {
 			away = append(away, e)
@@ -198,17 +212,18 @@ func (m *Model) systemCommands() tea.Cmd {
 			}
 		}
 		add(cmdEntry{cmd: travel[commands.Replicant], target: r.Code, label: r.Name + " · " + vessel, replicantCode: r.Code, star: r.Star, note: r.Location}, r.Star)
-		if scan != nil && !v.sys.Scanned && r.Star == v.star {
-			extra = append(extra, cmdEntry{cmd: *scan, target: r.Code, label: r.Name + " (system not scanned)", replicantCode: r.Code, star: r.Star})
-		}
 		for _, d := range r.Devices {
-			if !d.Host && (d.Commands == nil || slices.Contains(d.Commands, "travel")) {
+			canGo := r.Star == destStar || slices.Contains(d.Features, "surge")
+			if !d.Host && canGo && (d.Commands == nil || slices.Contains(d.Commands, "travel")) {
 				add(cmdEntry{cmd: travel[commands.Device], target: d.Code, label: d.Type + " " + d.Code, replicantCode: r.Code, star: r.Star, note: d.Location}, r.Star)
 			}
 		}
 	}
-	m.cmdp = &cmdPopup{heading: sMuted.Render("Destination  ") + sPrimary.Render(dest),
-		entries: append(append(here, away...), extra...), prefill: map[string]string{"destination": dest}}
+	heading := sMuted.Render("Destination  ") + sPrimary.Render(dest)
+	if note != "" {
+		heading += sMuted.Render(" · " + note)
+	}
+	m.cmdp = &cmdPopup{heading: heading, entries: append(here, away...), prefill: map[string]string{"destination": dest}}
 	return nil
 }
 

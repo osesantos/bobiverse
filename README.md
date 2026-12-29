@@ -111,7 +111,7 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 
 ## Star systems
 
-On STARMAP, `enter` opens the selected star's SYSTEM view. `esc` goes back.
+On STARMAP, every known star is listed nearest first with its distance in light years from the selected replicant. `enter` opens an explored star's SYSTEM view (`esc` goes back); `a` travels there: the vessel, or any surge-capable device, flies to the star (the game plans the cruise, surge and arrival legs; the dry run shows the route first).
 
 ```
 ✹ ━━━━●━━━━━━━━━━━◉━⁘⁘⁘⁘⁘━━━━◍━━━━━━━━┊━━━━━━━━━━━━━━━━━━━━⋯⋯⋯

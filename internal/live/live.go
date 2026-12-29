@@ -497,6 +497,8 @@ func project(st starsResp, visited map[string]bool) []game.Star {
 			Designation: s.Designation,
 			X:           scale(s.Position.X, minX, maxX),
 			Y:           scale(s.Position.Y, minY, maxY),
+			LX:          s.Position.X,
+			LY:          s.Position.Y,
 			Explored:    s.Explored || visited[s.Designation],
 			Visited:     visited[s.Designation],
 		})

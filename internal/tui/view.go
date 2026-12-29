@@ -351,31 +351,47 @@ func (m *Model) starmapView(h int) string {
 	}
 	sideW := 38
 	mapW := m.w - sideW
-	visited := visitedStars(m.snap)
+	stars := m.starList()
 	var target string
-	if len(visited) > 0 {
-		target = visited[clamp(m.starSel, len(visited))].Designation
+	sel := clamp(m.starSel, len(stars))
+	if len(stars) > 0 {
+		target = stars[sel].Designation
 	}
-	var side []string
 	explored := 0
 	for _, s := range m.snap.Stars {
 		if s.Explored {
 			explored++
 		}
 	}
-	side = append(side, sMuted.Render(fmt.Sprintf("Known %d · Explored %d", len(m.snap.Stars), explored)), "")
-	for i, s := range visited {
-		line := sPrimary.Render("◉ ") + s.Designation
-		if i == clamp(m.starSel, len(visited)) {
-			line = sSel.Render("▸ " + s.Designation)
+	side := []string{sMuted.Render(fmt.Sprintf("Known %d · Explored %d · nearest first", len(m.snap.Stars), explored)), ""}
+	rows := max(h-8, 3)
+	start := clamp(sel-rows/2, max(len(stars)-rows+1, 1))
+	for i := start; i < min(start+rows, len(stars)); i++ {
+		s := stars[i]
+		glyph := sMuted.Render("· ")
+		switch {
+		case s.Visited:
+			glyph = sPrimary.Render("◉ ")
+		case s.Explored:
+			glyph = sAqua.Render("✦ ")
 		}
-		side = append(side, line)
+		var here []string
 		for _, r := range m.snap.Replicants {
 			if r.Star == s.Designation {
-				side = append(side, "    "+activityGlyph(string(r.Activity))+" "+r.Name+" "+sMuted.Render(r.Location))
+				here = append(here, r.Name)
 			}
 		}
+		name := fmt.Sprintf("%-12s", ansi.Truncate(s.Designation, 12, "…"))
+		if i == sel {
+			name = sSel.Render(name)
+		}
+		line := glyph + name + sMuted.Render(fmt.Sprintf(" %5.1f ly", s.dist))
+		if len(here) > 0 {
+			line += sInfo.Render(" ▲ " + strings.Join(here, ", "))
+		}
+		side = append(side, line)
 	}
+	side = append(side, "", sMuted.Render("enter open system · a travel here"))
 	side = append(side, "", sMuted.Render("◉ visited  ✦ explored  · uncharted  ▲ replicant"))
 	return lipgloss.JoinHorizontal(lipgloss.Top,
 		panel("GALACTIC MAP · local sector", m.starfield(mapW-4, h-2, target), mapW, h, true),

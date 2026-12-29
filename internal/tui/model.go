@@ -2,7 +2,11 @@
 package tui
 
 import (
+	"cmp"
+	"fmt"
 	"io"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -296,10 +300,19 @@ func (m *Model) updateKeys(k string) tea.Cmd {
 			return nil
 		}
 	}
-	if m.tab == tabStarmap && k == "enter" {
-		if stars := visitedStars(m.snap); len(stars) > 0 {
-			return m.openSystem(stars[clamp(m.starSel, len(stars))].Designation)
+	if m.tab == tabStarmap && (k == "enter" || k == "a") {
+		stars := m.starList()
+		if len(stars) == 0 {
+			return nil
 		}
+		st := stars[clamp(m.starSel, len(stars))]
+		switch {
+		case k == "a":
+			return m.travelMenu(st.Designation, st.Designation, fmt.Sprintf("%.1f ly", st.dist))
+		case st.Visited || st.Explored:
+			return m.openSystem(st.Designation)
+		}
+		m.flash(fmt.Errorf("%s is uncharted · press a to travel there", st.Designation), "")
 		return nil
 	}
 	if m.tab == tabFleet {
@@ -376,7 +389,7 @@ func (m *Model) move(d int) {
 	case tabBlueprints:
 		m.bpSel = clamp(m.bpSel+d, len(m.snap.Blueprints))
 	case tabStarmap:
-		m.starSel = clamp(m.starSel+d, len(visitedStars(m.snap)))
+		m.starSel = clamp(m.starSel+d, len(m.starList()))
 	case tabComms:
 		m.commsAt = clamp(m.commsAt+d, len(m.filteredEvents()))
 	}
@@ -454,12 +467,29 @@ func (m *Model) filteredEvents() []game.Event {
 	return out
 }
 
-func visitedStars(s game.Snapshot) []game.Star {
-	var out []game.Star
-	for _, st := range s.Stars {
-		if st.Visited {
-			out = append(out, st)
+type starRow struct {
+	game.Star
+	dist float64 // light years from the selected replicant's star
+}
+
+// starList is every known star, nearest first from the selected replicant's star (or the first visited one).
+func (m *Model) starList() []starRow {
+	var from game.Star
+	ref := ""
+	if r, ok := m.selected(); ok {
+		ref = r.Star
+	}
+	for _, st := range m.snap.Stars {
+		if st.Designation == ref || ref == "" && st.Visited {
+			from, ref = st, st.Designation
 		}
 	}
+	out := make([]starRow, len(m.snap.Stars))
+	for i, st := range m.snap.Stars {
+		out[i] = starRow{st, math.Hypot(st.LX-from.LX, st.LY-from.LY)}
+	}
+	slices.SortStableFunc(out, func(a, b starRow) int {
+		return cmp.Or(cmp.Compare(a.dist, b.dist), cmp.Compare(a.Designation, b.Designation))
+	})
 	return out
 }

@@ -79,6 +79,7 @@ func (f *Feed) stars() []game.Star {
 		stars = append(stars, game.Star{Designation: fmt.Sprintf("HD-%04d", 1000+i*37), X: f.rng.Float64(), Y: f.rng.Float64()})
 	}
 	for i := range stars {
+		stars[i].LX, stars[i].LY = stars[i].X*40, stars[i].Y*40
 		stars[i].Visited = named[stars[i].Designation]
 		stars[i].Explored = stars[i].Visited || f.rng.Float64() < 0.15
 	}

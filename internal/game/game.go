@@ -120,7 +120,8 @@ type Event struct {
 
 type Star struct {
 	Designation string
-	X, Y        float64
+	X, Y        float64 // projected onto the map, 0..1
+	LX, LY      float64 // galactic position in light years
 	Explored    bool
 	Visited     bool
 }
