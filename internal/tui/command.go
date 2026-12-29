@@ -37,6 +37,8 @@ type cmdPopup struct {
 	location      string   // where the device stands, for site choices
 	sites         []string // salvage and resource sites known at location; empty keeps Site args as free text
 	loadingSites  bool
+	checks        []game.Device     // adopt/release: the devices to tick
+	ticked        map[string]bool   // the ticked device codes
 	places        []string          // locations in the system, for Place args
 	units         []string          // your other devices in the system, most damaged first, for DeviceCode args
 	unitLabels    map[string]string // device type and condition, by code
@@ -158,13 +160,6 @@ func (m *Model) openCommands() {
 		cmds = commands.ForDevice(d.Type, d.Commands)
 	}
 	p.entries = p.sameTarget(cmds)
-	if d, ok := m.selectedDevice(); ok && m.fleetDev {
-		for i, e := range p.entries {
-			if codes := adoptable(m.snap, r.Star, d); e.cmd.Name == "adopt" && len(codes) > 0 {
-				p.entries[i].prefill = map[string]string{"devices": strings.Join(codes, ", ")}
-			}
-		}
-	}
 	m.cmdp = p
 }
 
@@ -188,7 +183,7 @@ func (p *cmdPopup) choose(c commands.Command) tea.Cmd {
 func (p *cmdPopup) focusArg() tea.Cmd {
 	var cmd tea.Cmd
 	for i := range p.inputs {
-		if i == p.focus && p.options(i) == nil && !p.rowsAt(i) {
+		if i == p.focus && p.options(i) == nil && !p.rowsAt(i) && !p.checklistAt(i) {
 			cmd = p.inputs[i].Focus()
 		} else {
 			p.inputs[i].Blur()
@@ -214,31 +209,121 @@ func (p *cmdPopup) options(i int) []string {
 	return nil
 }
 
-// adoptable lists the devices in star a controller would work with, idle ones first: mining drones for a
-// mining controller, transports for a transport controller, survey drones for a survey controller.
-func adoptable(snap game.Snapshot, star string, ctl game.Device) []string {
-	kind, ok := strings.CutSuffix(ctl.Type, "_controller")
-	workers := map[string][]string{"mining": {"mining"}, "transport": {"transport", "hauler", "freighter"}, "survey": {"survey"}}[kind]
-	if !ok || workers == nil {
-		return nil
+// workerTypes names the device types each controller kind runs.
+var workerTypes = map[string][]string{"mining": {"mining"}, "transport": {"transport", "hauler", "freighter"}, "survey": {"survey"}}
+
+// fleetChoices lists the devices in star that adopt or release on ctl can name. Adopt offers every other
+// non-AMI device except host vessels, the ones the controller runs first and ticked when nothing manages them;
+// release offers the devices digests say ctl manages, or every candidate, unticked, when no digest says.
+func fleetChoices(snap game.Snapshot, star string, ctl game.Device, release bool) ([]game.Device, map[string]bool) {
+	var workers []string
+	for kind, types := range workerTypes {
+		if strings.Contains(ctl.Type, kind) {
+			workers = types
+		}
 	}
-	var idle, busy []string
+	runs := func(d game.Device) bool {
+		return slices.ContainsFunc(workers, func(w string) bool { return strings.Contains(d.Type, w) })
+	}
+	var out []game.Device
+	ticked := map[string]bool{}
 	for _, r := range snap.Replicants {
-		if r.Star != star {
-			continue
-		}
 		for _, d := range r.Devices {
-			if !slices.ContainsFunc(workers, func(w string) bool { return strings.Contains(d.Type, w) }) || strings.Contains(d.Type, "controller") {
-				continue
-			}
-			if d.Activity == game.Idle {
-				idle = append(idle, d.Code)
-			} else {
-				busy = append(busy, d.Code)
+			switch {
+			case r.Star != star || d.Code == ctl.Code:
+			case release && d.Manager == ctl.Code:
+				out = append(out, d)
+			case !release && !d.Host && !slices.Contains(d.Features, "ami") && !strings.Contains(d.Type, "controller") && d.Manager != ctl.Code:
+				out = append(out, d)
+				ticked[d.Code] = runs(d) && d.Manager == ""
 			}
 		}
 	}
-	return append(idle, busy...)
+	if release && len(out) == 0 {
+		// digests stop while a directive is inactive, so offer the candidates, all unticked
+		out, _ = fleetChoices(snap, star, ctl, false)
+		return out, map[string]bool{}
+	}
+	slices.SortStableFunc(out, func(a, b game.Device) int { return cmp.Compare(boolRank(!runs(a)), boolRank(!runs(b))) })
+	return out, ticked
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// checklistAt reports whether arg i is picked from a device checklist instead of typed.
+func (p *cmdPopup) checklistAt(i int) bool {
+	return p.checks != nil && p.cmd.Args[i].Kind == commands.DeviceList
+}
+
+func (m *Model) setupChecklist() {
+	p := m.cmdp
+	if p == nil || p.scope != commands.Device || !slices.ContainsFunc(p.cmd.Args, func(a commands.Arg) bool { return a.Kind == commands.DeviceList }) {
+		return
+	}
+	for _, r := range m.snap.Replicants {
+		if i := slices.IndexFunc(r.Devices, func(d game.Device) bool { return d.Code == p.target }); i >= 0 {
+			p.checks, p.ticked = fleetChoices(m.snap, r.Star, r.Devices[i], p.cmd.Name == "release")
+			p.row = 0
+			_ = p.focusArg()
+			return
+		}
+	}
+}
+
+func (p *cmdPopup) updateChecklist(k string) bool {
+	switch k {
+	case "down", "j":
+		p.row = min(p.row+1, len(p.checks)-1)
+	case "up", "k":
+		p.row = max(p.row-1, 0)
+	case "space", "x":
+		if len(p.checks) > 0 {
+			c := p.checks[clamp(p.row, len(p.checks))].Code
+			p.ticked[c] = !p.ticked[c]
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (p *cmdPopup) checkedCodes() string {
+	var out []string
+	for _, d := range p.checks {
+		if p.ticked[d.Code] {
+			out = append(out, d.Code)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func (p *cmdPopup) checklistLines(label string, focused bool) []string {
+	if len(p.checks) == 0 {
+		return []string{label + sMuted.Render("no devices to choose here")}
+	}
+	var out []string
+	for j, d := range p.checks {
+		cursor := "  "
+		if focused && j == clamp(p.row, len(p.checks)) {
+			cursor = sSel.Render("▸ ")
+		}
+		box := sMuted.Render("[ ] ")
+		if p.ticked[d.Code] {
+			box = sGood.Render("[x] ")
+		}
+		note := string(d.Activity)
+		if d.Manager != "" {
+			note += " · ↳ " + d.Manager
+		}
+		out = append(out, label+cursor+box+sText.Render(d.Code+"  "+fmt.Sprintf("%-18s", d.Type))+sMuted.Render(note))
+		label = strings.Repeat(" ", 16)
+	}
+	return out
 }
 
 // repairTargets lists the devices in star other than self, most damaged first (unknown condition last),
@@ -449,6 +534,8 @@ func (p *cmdPopup) args() map[string]string {
 	for i, a := range p.cmd.Args {
 		if opts := p.options(i); opts != nil {
 			out[a.Name] = opts[p.choice[i]]
+		} else if p.checklistAt(i) {
+			out[a.Name] = p.checkedCodes()
 		} else if p.rowsAt(i) {
 			out[a.Name] = amounts(p.load)
 		} else {
@@ -492,6 +579,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			if len(vis) > 0 {
 				cmd := p.pickEntry(vis[clamp(p.pick, len(vis))])
 				m.setupStock()
+				m.setupChecklist()
 				return tea.Batch(cmd, m.loadSites())
 			}
 		default:
@@ -502,7 +590,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 	case stageForm:
-		if p.rowsAt(p.focus) && p.updateRows(k) {
+		if p.rowsAt(p.focus) && p.updateRows(k) || p.checklistAt(p.focus) && p.updateChecklist(k) {
 			return nil
 		}
 		opts := p.options(p.focus)
@@ -527,7 +615,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			p.err, p.stage = "", stageReview
 			return m.startReview()
-		case opts == nil && !p.rowsAt(p.focus):
+		case opts == nil && !p.rowsAt(p.focus) && !p.checklistAt(p.focus):
 			var cmd tea.Cmd
 			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
 			return cmd
@@ -699,6 +787,11 @@ func (m *Model) commandOverlay(h int) string {
 			label := sMuted.Render(fmt.Sprintf("%-16s", a.Name))
 			if i == p.focus {
 				label = sPrimary.Render(fmt.Sprintf("%-16s", a.Name))
+			}
+			if p.checklistAt(i) {
+				lines = append(lines, p.checklistLines(label, i == p.focus)...)
+				hints = "↑/↓ device · space tick · enter continue · esc close"
+				continue
 			}
 			if p.rowsAt(i) {
 				lines = append(lines, p.rowLines(label, i == p.focus)...)

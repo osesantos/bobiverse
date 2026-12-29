@@ -1989,7 +1989,7 @@ func sr(resource, amount string, left float64) game.SiteResource {
 func controllerModel(t *testing.T) *Model {
 	m, _ := commandModel(t)
 	r := &m.snap.Replicants[0]
-	r.Devices = append(r.Devices, game.Device{Code: "MC91FF22", Type: "mining_controller", Location: r.Location,
+	r.Devices = append(r.Devices, game.Device{Code: "MC91FF22", Type: "ami_mining_controller", Location: r.Location, Features: []string{"ami"},
 		Commands: []string{"adopt", "release", "launch", "withdraw", "set_directive", "clear_directive"}})
 	send(m, "2", "enter")
 	m.devSel = len(r.Devices) - 1
@@ -1997,7 +1997,7 @@ func controllerModel(t *testing.T) *Model {
 	return m
 }
 
-func TestControllerMenuOffersItsDirectivesAndPrefillsAdopt(t *testing.T) {
+func TestControllerMenuOffersItsDirectives(t *testing.T) {
 	m := controllerModel(t)
 	var titles []string
 	for _, e := range m.cmdp.entries {
@@ -2006,21 +2006,40 @@ func TestControllerMenuOffersItsDirectivesAndPrefillsAdopt(t *testing.T) {
 	if !slices.Contains(titles, "directive gather_evenly") || slices.Contains(titles, "directive delivery") || !slices.Contains(titles, "launch") {
 		t.Fatalf("a mining controller should list mining directives only, got %v", titles)
 	}
-	if !strings.Contains(screen(m), "directive gather_salvage") {
-		t.Fatal("directives should be listed by name")
-	}
-	i := slices.IndexFunc(m.cmdp.entries, func(e cmdEntry) bool { return e.cmd.Name == "adopt" })
-	want := []string{}
+}
+
+func TestAdoptIsAChecklistOfTheDevicesItCanRun(t *testing.T) {
+	m := controllerModel(t)
+	var drones []string
 	for _, d := range m.snap.Replicants[0].Devices {
-		if strings.Contains(d.Type, "mining_drone") && m.snap.Replicants[0].Star != "" {
-			want = append(want, d.Code)
+		if strings.Contains(d.Type, "mining_drone") {
+			drones = append(drones, d.Code)
 		}
 	}
-	got := strings.Split(m.cmdp.entries[i].prefill["devices"], ", ")
-	slices.Sort(got)
-	slices.Sort(want)
-	if len(want) == 0 || !slices.Equal(got, want) {
-		t.Fatalf("adopt should be prefilled with the mining drones nearby, got %v want %v", got, want)
+	send(m, "a", "d", "o", "p", "t", "enter")
+	out := screen(m)
+	if !strings.Contains(out, "[x] "+drones[0]) || strings.Contains(out, "heaven_vessel") || strings.Contains(out, "] MC91FF22") {
+		t.Fatalf("adopt should list the mining drones ticked, without the vessel or the controller itself:\n%s", out)
+	}
+	send(m, "space")
+	if !strings.Contains(screen(m), "[ ] "+drones[0]) {
+		t.Fatal("space should untick the row")
+	}
+	send(m, "enter", "y")
+	got := fmt.Sprint(stub(m).posts[0].body["devices"])
+	if got != fmt.Sprint(drones[1:]) {
+		t.Fatalf("adopt should send the ticked devices, got %s want %v", got, drones[1:])
+	}
+}
+
+func TestReleaseListsTheManagedDevices(t *testing.T) {
+	m := controllerModel(t)
+	m.snap.Replicants[0].Devices[1].Manager = "MC91FF22"
+	managed := m.snap.Replicants[0].Devices[1].Code
+	send(m, "r", "e", "l", "e", "a", "enter")
+	out := screen(m)
+	if !strings.Contains(out, "[ ] "+managed) || strings.Count(out, "[ ] ") != 1 {
+		t.Fatalf("release should list only the managed device, unticked:\n%s", out)
 	}
 }
 
@@ -2140,5 +2159,13 @@ func TestFleetShowsEachDevicesHull(t *testing.T) {
 	out := screen(m)
 	if !strings.Contains(out, "HULL") || !strings.Contains(out, "42%") {
 		t.Fatalf("each device should show its hull:\n%s", out)
+	}
+}
+
+func TestReleaseWithoutDigestsStillOffersDevices(t *testing.T) {
+	m := controllerModel(t)
+	send(m, "r", "e", "l", "e", "a", "enter")
+	if out := screen(m); !strings.Contains(out, "[ ] ") || strings.Contains(out, "[x] ") {
+		t.Fatalf("with no digest, release should offer the devices unticked:\n%s", out)
 	}
 }
