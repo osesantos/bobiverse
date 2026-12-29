@@ -447,3 +447,16 @@ func TestDigestsNameTheDirectiveAndTheManagedDevices(t *testing.T) {
 		t.Fatalf("the newest digest should win: %+v", d)
 	}
 }
+
+func TestStarsFromEarlierSectorsStayOnTheMap(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	f := newFeed(t, newFakeAPI(t), &now)
+	f.Known = &localstate.KnownStars{Dir: t.TempDir()}
+	_, _ = f.Known.Merge([]localstate.KnownStar{{Designation: "CORJORYX", X: -373, Y: 13, Explored: true}})
+	f.Refresh(context.Background())
+	stars := f.Snapshot(now).Stars
+	i := slices.IndexFunc(stars, func(s game.Star) bool { return s.Designation == "CORJORYX" })
+	if i < 0 || stars[i].LX != -373 || !stars[i].Explored || len(stars) < 2 {
+		t.Fatalf("a star seen before should stay, at its position: %+v", stars)
+	}
+}

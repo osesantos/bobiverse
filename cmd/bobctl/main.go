@@ -44,7 +44,9 @@ func main() {
 		case token == "":
 			return mock.New(uint64(time.Now().UnixNano()), time.Now())
 		}
-		return live.New(api, token, local.Cache, time.Now)
+		f := live.New(api, token, local.Cache, time.Now)
+		f.Known = &localstate.KnownStars{Dir: state}
+		return f
 	}
 	m := tui.New(sources, keyring{}, api, local, time.Now, tui.OmarchyDir())
 	_, err = tea.NewProgram(m).Run()

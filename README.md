@@ -111,7 +111,7 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 
 ## Star systems
 
-On STARMAP, every known star is listed nearest first with its distance in light years from the selected replicant. `enter` opens an explored star's SYSTEM view (`esc` goes back); `a` travels there: the vessel, or any surge-capable device, flies to the star (the game plans the cruise, surge and arrival legs; the dry run shows the route first).
+bobctl remembers every star the game has listed (`~/.local/state/bobctl/stars.json`), because the API only lists the stars near your replicant; the map keeps sectors you have left, at their real relative positions, and names explored stars and the selected one. On STARMAP, every known star is listed nearest first with its distance in light years from the selected replicant. `enter` opens an explored star's SYSTEM view (`esc` goes back); `a` travels there: the vessel, or any surge-capable device, flies to the star (the game plans the cruise, surge and arrival legs; the dry run shows the route first).
 
 ```
 ✹ ━━━━●━━━━━━━━━━━◉━⁘⁘⁘⁘⁘━━━━◍━━━━━━━━┊━━━━━━━━━━━━━━━━━━━━⋯⋯⋯

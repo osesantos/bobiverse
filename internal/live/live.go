@@ -60,6 +60,9 @@ type Feed struct {
 	poke   chan struct{}
 
 	seen map[string]bool // event IDs from the last refresh; nil until the first one
+
+	// Known remembers every star listed so far, so the map keeps sectors you have left; nil keeps none.
+	Known *localstate.KnownStars
 }
 
 // New returns a feed that starts fetching on the first Snapshot call.
@@ -323,13 +326,15 @@ type eventsResp struct {
 }
 
 type starsResp struct {
-	Stars []struct {
-		Designation string `json:"designation"`
-		Explored    bool   `json:"explored"`
-		Position    struct {
-			X, Y float64
-		} `json:"position"`
-	} `json:"stars"`
+	Stars []apiStar `json:"stars"`
+}
+
+type apiStar struct {
+	Designation string `json:"designation"`
+	Explored    bool   `json:"explored"`
+	Position    struct {
+		X, Y float64
+	} `json:"position"`
 }
 
 type tutorialsResp struct {
@@ -463,7 +468,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 		code := me.Replicants[0].Code
 		st, err := fetch[starsResp](ctx, f, "stars/"+code, "/v1/replicants/"+url.PathEscape(code)+"/stars", url.Values{"per_page": {"100"}}, ttlStars)
 		keep(err)
-		s.Stars = project(st, stars)
+		s.Stars = project(f.remember(st), stars)
 	}
 
 	tut, err := fetch[tutorialsResp](ctx, f, "tutorials", "/v1/tutorials", nil, ttlTutorials)
@@ -476,6 +481,25 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 }
 
 // project scales star positions into the unit square the starmap draws.
+// remember merges the stars the API lists now into the ones seen before and returns them all.
+func (f *Feed) remember(st starsResp) starsResp {
+	if f.Known == nil {
+		return st
+	}
+	now := make([]localstate.KnownStar, len(st.Stars))
+	for i, s := range st.Stars {
+		now[i] = localstate.KnownStar{Designation: s.Designation, X: s.Position.X, Y: s.Position.Y, Explored: s.Explored}
+	}
+	all, _ := f.Known.Merge(now)
+	var out starsResp
+	for _, s := range all {
+		r := apiStar{Designation: s.Designation, Explored: s.Explored}
+		r.Position.X, r.Position.Y = s.X, s.Y
+		out.Stars = append(out.Stars, r)
+	}
+	return out
+}
+
 func project(st starsResp, visited map[string]bool) []game.Star {
 	if len(st.Stars) == 0 {
 		return nil

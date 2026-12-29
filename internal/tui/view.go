@@ -423,7 +423,7 @@ func (m *Model) starfield(w, h int, target string) string {
 		if occupied[s.Designation] && x+1 < w {
 			grid[y][x+1] = sInfo.Render("▲")
 		}
-		if !s.Visited {
+		if !s.Visited && !s.Explored && s.Designation != target {
 			continue
 		}
 		label := sMuted

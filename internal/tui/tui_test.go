@@ -2174,9 +2174,9 @@ func TestReleaseWithoutDigestsStillOffersDevices(t *testing.T) {
 func galaxy(m *Model) {
 	home := m.snap.Replicants[0].Star
 	m.snap.Stars = []game.Star{
-		{Designation: "FAR", LX: 9, LY: 0, Explored: true},
-		{Designation: home, LX: 0, LY: 0, Visited: true, Explored: true},
-		{Designation: "KENUEL", LX: 1.2, LY: 0.5},
+		{Designation: "FAR", LX: 9, LY: 0, X: 0.9, Y: 0.2, Explored: true},
+		{Designation: home, LX: 0, LY: 0, X: 0.1, Y: 0.5, Visited: true, Explored: true},
+		{Designation: "KENUEL", LX: 1.2, LY: 0.5, X: 0.3, Y: 0.8},
 	}
 }
 
@@ -2208,5 +2208,15 @@ func TestTravelToAnotherSystemFromTheStarmap(t *testing.T) {
 	send(m, "enter")
 	if got := m.cmdp.args()["destination"]; got != "KENUEL" {
 		t.Fatalf("destination should be the star, got %q", got)
+	}
+}
+
+func TestMapLabelsExploredAndSelectedStars(t *testing.T) {
+	m, _ := commandModel(t)
+	galaxy(m)
+	send(m, "3", "down")
+	out := ansi.Strip(screen(m))
+	if strings.Count(out, "FAR") < 2 || strings.Count(out, "KENUEL") < 2 {
+		t.Fatalf("explored and selected stars should be named on the map too:\n%s", out)
 	}
 }

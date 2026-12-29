@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -125,5 +126,22 @@ func TestReadMarks(t *testing.T) {
 	}
 	if len(ids) != maxReadMarks || ids[0] == "1-0" {
 		t.Fatal("the oldest marks should drop past the cap")
+	}
+}
+
+func TestKnownStarsGrowAndRemember(t *testing.T) {
+	k := KnownStars{Dir: t.TempDir()}
+	got, err := k.Merge([]KnownStar{{Designation: "SOL", X: 1, Y: 2}, {Designation: "KENUEL", X: 3, Y: 4}})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("first merge = %v %v", got, err)
+	}
+	got, _ = k.Merge([]KnownStar{{Designation: "TAPELEX", X: 9, Y: 9}, {Designation: "KENUEL", X: 3, Y: 4, Explored: true}})
+	if len(got) != 3 {
+		t.Fatalf("stars from earlier refreshes should stay, got %v", got)
+	}
+	again, _ := KnownStars{Dir: k.Dir}.Merge(nil)
+	i := slices.IndexFunc(again, func(s KnownStar) bool { return s.Designation == "KENUEL" })
+	if len(again) != 3 || i < 0 || !again[i].Explored {
+		t.Fatalf("stars should survive a restart, with explored kept: %v", again)
 	}
 }
