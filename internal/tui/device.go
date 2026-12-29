@@ -137,7 +137,7 @@ func (m *Model) deviceDetails(d game.Device, textW int) []string {
 		row("location", sInfo.Render(d.Location)),
 		row("condition", gaugeOrNA(d.Capacity, barW)),
 	}
-	if t := d.Task; t != nil {
+	if t := activeTask(d.Task, m.now); t != nil {
 		p := t.Progress(m.now)
 		lines = append(lines, row("task", sText.Render(t.Label)), row("", progress(p, barW, pal.Primary)+" "+pct(p)+"  "+sPrimary.Render("T-"+eta(t.EndsAt.Sub(m.now)))))
 	}

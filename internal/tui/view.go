@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -204,7 +205,7 @@ func (m *Model) vessel(w int) string {
 		sMuted.Render("Energy   ") + " " + gaugeOrNA(r.Energy, barW),
 		"",
 	}
-	if t := r.Task; t != nil {
+	if t := activeTask(r.Task, m.now); t != nil {
 		p := t.Progress(m.now)
 		lines = append(lines,
 			sMuted.Render("Task     ")+" "+sText.Render(t.Label),
@@ -573,8 +574,16 @@ func eventStyle(e game.Event) lipgloss.Style {
 
 // taskCell is the TASK column shared by the replicant and device tables: progress and countdown, or a dash.
 func (m *Model) taskCell(t *game.Task) string {
-	if t == nil {
+	if t = activeTask(t, m.now); t == nil {
 		return sMuted.Render("—")
 	}
 	return progress(t.Progress(m.now), 10, pal.Primary) + " T-" + eta(t.EndsAt.Sub(m.now))
+}
+
+// activeTask hides a task whose end has passed: the data keeps it until the next refresh, but it is done.
+func activeTask(t *game.Task, now time.Time) *game.Task {
+	if t == nil || !now.Before(t.EndsAt) {
+		return nil
+	}
+	return t
 }

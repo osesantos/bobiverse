@@ -1484,3 +1484,17 @@ func TestDeviceListShowsTasksAligned(t *testing.T) {
 		t.Fatalf("device task should sit under the TASK header, header=%d row=%d", header, row)
 	}
 }
+
+func TestFinishedTasksDisappear(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	done := &game.Task{Label: "scan CORJORYX-5", StartedAt: t0.Add(-300 * time.Second), EndsAt: t0.Add(-time.Second)}
+	m.snap.Replicants[0].Task = done
+	m.snap.Replicants[0].Devices[3].Task = done
+	for _, keys := range [][]string{{"1"}, {"2"}, {"2", "enter"}, {"2", "enter", "j", "j", "j", "enter"}} {
+		m.devp, m.fleetDev = nil, false
+		send(m, keys...)
+		if out := screen(m); strings.Contains(out, "T-now") || strings.Contains(out, "scan CORJORYX-5") {
+			t.Errorf("after %v a finished task should not show", keys)
+		}
+	}
+}
