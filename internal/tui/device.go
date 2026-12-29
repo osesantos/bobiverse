@@ -133,7 +133,7 @@ func (m *Model) deviceDetails(d game.Device, textW int) []string {
 	lines := []string{
 		row("status", activityGlyph(string(d.Activity))+" "+sText.Render(cmp.Or(d.Status, string(d.Activity)))),
 		row("location", sInfo.Render(d.Location)),
-		row("wear", gaugeOrNA(d.Capacity, barW)+sMuted.Render("  operational capacity")),
+		row("condition", gaugeOrNA(d.Capacity, barW)),
 	}
 	if t := d.Task; t != nil {
 		p := t.Progress(m.now)
@@ -218,7 +218,7 @@ func (m *Model) deviceOverlay(h int) string {
 	var body []string
 	hints := "tab logs · a commands · esc close"
 	if p.tab == tabDetails {
-		body = m.deviceDetails(d, textW)
+		body = m.detailsWithModel(d, textW)
 	} else {
 		body = m.deviceLogLines()
 		hints = "tab details · j/k select · enter read · r refresh · a commands · esc close"
@@ -234,4 +234,27 @@ func (m *Model) deviceOverlay(h int) string {
 	lines := append(head, body...)
 	lines = append(lines, "", sMuted.Render(hints))
 	return lipgloss.Place(m.w, h, lipgloss.Center, lipgloss.Center, panel(title, strings.Join(lines, "\n"), w, len(lines)+2, true))
+}
+
+const modelCols, modelRows = 34, 11
+
+// detailsWithModel puts the facts on the left and the spinning wireframe on the right, when there is room.
+func (m *Model) detailsWithModel(d game.Device, textW int) []string {
+	if textW < 80 {
+		return m.deviceDetails(d, textW)
+	}
+	leftW := textW - modelCols - 2
+	facts := m.deviceDetails(d, leftW)
+	model := strings.Split(renderMesh(deviceMesh(d), float64(m.frame)*0.12, modelCols, modelRows), "\n")
+	rows := max(len(facts), len(model))
+	left := fit(strings.Join(facts, "\n"), leftW, rows)
+	out := make([]string, rows)
+	for i := range out {
+		right := ""
+		if i < len(model) {
+			right = sPrimary.Render(model[i])
+		}
+		out[i] = left[i] + "  " + right
+	}
+	return out
 }

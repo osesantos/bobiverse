@@ -1132,7 +1132,7 @@ func TestDevicePopupDetailsAndLogs(t *testing.T) {
 		t.Fatal("enter on a device should open its details, without fetching logs yet")
 	}
 	out := screen(m)
-	for _, want := range []string{"DEVICE · A1B2C3D4", "DETAILS", "mining (carbon)", "operational capacity", "cruise · mine · stow", "128 mined"} {
+	for _, want := range []string{"DEVICE · A1B2C3D4", "DETAILS", "mining (carbon)", "condition", "cruise · mine · stow", "128 mined"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("details missing %q", want)
 		}
@@ -1305,5 +1305,66 @@ func TestTransmissionHasNoRedundantKeyValueLine(t *testing.T) {
 	send(m, "esc", "j", "enter")
 	if strings.Contains(screen(m), "a=1 b=2") {
 		t.Fatal("a key=value summary repeats the fields and must not show in the popup")
+	}
+}
+
+func TestWireframeRendersAndSpins(t *testing.T) {
+	d := game.Device{Type: "mining_drone", Features: []string{"cruise", "mine", "stow"}}
+	a := renderMesh(deviceMesh(d), 0, 34, 11)
+	rows := strings.Split(a, "\n")
+	if len(rows) != 11 || ansi.StringWidth(rows[0]) != 34 {
+		t.Fatalf("canvas should be 34×11, got %d rows of %d", len(rows), ansi.StringWidth(rows[0]))
+	}
+	if strings.Trim(a, "\u2800\n") == "" {
+		t.Fatal("the model should draw something")
+	}
+	if renderMesh(deviceMesh(d), 0, 34, 11) != a || renderMesh(deviceMesh(d), 1, 34, 11) == a {
+		t.Fatal("same angle should draw the same frame, another angle a different one")
+	}
+}
+
+func TestFeaturesShapeTheModel(t *testing.T) {
+	plain := deviceMesh(game.Device{Type: "beacon"})
+	drill := deviceMesh(game.Device{Type: "beacon", Features: []string{"mine"}})
+	vessel := deviceMesh(game.Device{Type: "heaven_vessel", Host: true})
+	if len(drill.e) <= len(plain.e) {
+		t.Fatal("mine should add a drill")
+	}
+	if vessel.v[7].x <= plain.v[7].x {
+		t.Fatal("vessels should be built bigger than small devices")
+	}
+}
+
+func TestWireframeFitsEveryFrame(t *testing.T) {
+	d := game.Device{Type: "heaven_vessel", Host: true, Features: []string{"surge", "cruise", "system_scan", "mine", "cradle", "print", "census", "stow"}}
+	m := deviceMesh(d)
+	b := newBraille(34, 11)
+	s := fitScale(m, b.w, b.h)
+	for i := range 64 {
+		for _, p := range m.v {
+			x, y := project(p, float64(i)*0.1)
+			if px, py := b.w/2+int(x*s), b.h/2-int(y*s); px < 0 || py < 0 || px >= b.w || py >= b.h {
+				t.Fatalf("frame %d: a point fell off the canvas at %d,%d", i, px, py)
+			}
+		}
+	}
+}
+
+func TestDetailsShowTheModelAndStayInBounds(t *testing.T) {
+	m := newModel(t, &memKeys{})
+	send(m, "2", "enter", "j", "enter")
+	out := screen(m)
+	if !strings.ContainsAny(out, "⣿⠿⡇⢸") {
+		t.Fatal("details should include the wireframe")
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if ansi.StringWidth(l) > 140 {
+			t.Fatalf("line too wide: %d", ansi.StringWidth(l))
+		}
+	}
+	before := out
+	m.frame += 10
+	if screen(m) == before {
+		t.Fatal("the model should turn with the frame counter")
 	}
 }
