@@ -2280,7 +2280,7 @@ func TestMidSurgeRouteStartsFromTheOrigin(t *testing.T) {
 	r.Task = &game.Task{StartedAt: m.now.Add(-time.Minute), EndsAt: m.now.Add(time.Minute)}
 	send(m, "3")
 	out := ansi.Strip(screen(m))
-	if strings.Count(out, "▲") == 0 || !strings.Contains(out, "1.3 ly") || !strings.Contains(out, "Bob-1 →") {
+	if strings.Count(out, "▲") == 0 || !strings.Contains(out, "1.3 ly") || !strings.Contains(out, "Bob-1 → KENUEL") {
 		t.Fatalf("mid-surge, the route and distances should start from the origin:\n%s", out)
 	}
 }

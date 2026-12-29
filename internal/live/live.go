@@ -472,7 +472,7 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 		code := me.Replicants[0].Code
 		st, err := fetch[starsResp](ctx, f, "stars/"+code, "/v1/replicants/"+url.PathEscape(code)+"/stars", url.Values{"per_page": {"100"}}, ttlStars)
 		keep(err)
-		s.Stars = project(f.remember(st), stars)
+		s.Stars = project(f.remember(st, scannedStars(ev)), stars)
 	}
 
 	tut, err := fetch[tutorialsResp](ctx, f, "tutorials", "/v1/tutorials", nil, ttlTutorials)
@@ -518,14 +518,30 @@ func originFromEvents(reps []game.Replicant, events []game.Event) {
 	}
 }
 
-// remember merges the stars the API lists now into the ones seen before and returns them all.
-func (f *Feed) remember(st starsResp) starsResp {
+// scannedStars names the stars a scan rewarded recently. The star list is cached for minutes, so it lags behind
+// a scan, and no scan-completed event reaches the feed; the scan's XP does, with its star.
+func scannedStars(ev eventsResp) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range ev.Events {
+		if e.Event == "experience.gained" && str(e.Payload, "source") == "scan" && e.Star != "" {
+			out[e.Star] = true
+		}
+	}
+	return out
+}
+
+// remember merges the stars the API lists now into the ones seen before, marks scanned ones explored, and
+// returns them all.
+func (f *Feed) remember(st starsResp, scanned map[string]bool) starsResp {
 	if f.Known == nil {
+		for i := range st.Stars {
+			st.Stars[i].Explored = st.Stars[i].Explored || scanned[st.Stars[i].Designation]
+		}
 		return st
 	}
 	now := make([]localstate.KnownStar, len(st.Stars))
 	for i, s := range st.Stars {
-		now[i] = localstate.KnownStar{Designation: s.Designation, X: s.Position.X, Y: s.Position.Y, Explored: s.Explored}
+		now[i] = localstate.KnownStar{Designation: s.Designation, X: s.Position.X, Y: s.Position.Y, Explored: s.Explored || scanned[s.Designation]}
 	}
 	all, _ := f.Known.Merge(now)
 	var out starsResp

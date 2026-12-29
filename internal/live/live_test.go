@@ -488,3 +488,24 @@ func TestMidSurgeOriginFallsBackToTheLastArrival(t *testing.T) {
 		t.Fatalf("the vessel's newest departure is where the surge started, got %q", reps[0].From)
 	}
 }
+
+func TestAScanRewardMarksTheStarExplored(t *testing.T) {
+	var ev eventsResp
+	_ = json.Unmarshal([]byte(`{"events":[
+		{"event":"experience.gained","star":"KENUEL","payload":{"amount":500,"source":"scan"}},
+		{"event":"experience.gained","star":"HELKLEUS","payload":{"amount":200,"source":"achievement"}}]}`), &ev)
+	if got := scannedStars(ev); !got["KENUEL"] || got["HELKLEUS"] {
+		t.Fatalf("only scan rewards count, got %v", got)
+	}
+	f := &Feed{Known: &localstate.KnownStars{Dir: t.TempDir()}}
+	var st starsResp
+	_ = json.Unmarshal([]byte(`{"stars":[{"designation":"KENUEL","explored":false,"position":{"X":1,"Y":2}}]}`), &st)
+	out := f.remember(st, map[string]bool{"KENUEL": true})
+	if len(out.Stars) != 1 || !out.Stars[0].Explored {
+		t.Fatalf("a scanned star should be explored even when the cached list says not yet: %+v", out)
+	}
+	again, _ := f.Known.Merge(nil)
+	if !again[0].Explored {
+		t.Fatal("and it should be remembered as explored")
+	}
+}

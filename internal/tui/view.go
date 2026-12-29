@@ -350,7 +350,7 @@ func (m *Model) starmapView(h int) string {
 	if m.sysv != nil {
 		return m.systemScreen(h)
 	}
-	sideW := 38
+	sideW := 46
 	mapW := m.w - sideW
 	stars := m.starList()
 	var target string
