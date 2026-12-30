@@ -28,7 +28,7 @@ func getIn(scope Scope, name string) Command {
 }
 
 func TestForFiltersByScopeAndServerList(t *testing.T) {
-	if got := names(For(Replicant, nil)); !slices.Equal(got, []string{"travel", "scan", "print", "teleport", "transfer", "edit_profile"}) {
+	if got := names(For(Replicant, nil)); !slices.Equal(got, []string{"travel", "scan", "print", "teleport", "transfer", "message", "edit_profile"}) {
 		t.Fatalf("replicant commands = %v", got)
 	}
 	if got := names(For(Device, []string{"stow", "retarget", "self_destruct"})); !slices.Equal(got, []string{"stow", "retarget"}) {
@@ -468,5 +468,12 @@ func TestSimulationsAndProfile(t *testing.T) {
 	}
 	if !slices.Contains(names(ForDevice("replicant_interface", []string{})), "simulate") {
 		t.Fatal("interfaces offer simulate")
+	}
+}
+
+func TestBobNetMessagesGoThroughTheReplicant(t *testing.T) {
+	r, err := find(Replicant, "message").Build("C2AF4A82", map[string]string{"channel": "#general", "text": "hey bob"})
+	if err != nil || r.Method != http.MethodPost || r.Path != "/v1/replicants/C2AF4A82/message" || fmt.Sprint(r.Body) != "map[channel:#general text:hey bob]" {
+		t.Fatalf("message = %+v %v", r, err)
 	}
 }

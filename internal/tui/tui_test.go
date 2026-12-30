@@ -908,7 +908,7 @@ func TestFleetDrillDownToDevices(t *testing.T) {
 func TestCommandMenusFollowSelection(t *testing.T) {
 	m, _ := commandModel(t)
 	send(m, "2", "a")
-	if m.cmdp == nil || !slices.Equal(entryNames(m.cmdp.entries), []string{"travel", "scan", "print", "teleport", "transfer", "edit_profile"}) {
+	if m.cmdp == nil || !slices.Equal(entryNames(m.cmdp.entries), []string{"travel", "scan", "print", "teleport", "transfer", "message", "edit_profile"}) {
 		t.Fatal("a on a replicant should list replicant commands")
 	}
 	send(m, "esc", "enter", "j", "j", "j", "a")

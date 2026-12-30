@@ -263,6 +263,8 @@ var Catalogue = []Command{
 	{Name: "abandon_simulation", Summary: "Quit your simulation: no score, no refund", Scope: Device, Tier: Irreversible,
 		Method: http.MethodDelete, Path: "/v1/devices/{code}/simulate/{simulation_id}", Types: []string{"replicant_interface"},
 		Args: []Arg{{Name: "simulation_id", Required: true, Hint: "42"}}},
+	{Name: "message", Summary: "Say something on a BobNet channel (needs an active relay)", Scope: Replicant, Tier: Safe,
+		Args: []Arg{{Name: "channel", Required: true, Hint: "#general"}, {Name: "text", Required: true, Hint: "hey bob"}}},
 	{Name: "edit_profile", Summary: "Set your public profile: pronouns, description, plan, project", Scope: Replicant, Tier: Safe,
 		Method: http.MethodPatch, Path: "/v1/replicants/{code}",
 		Args: []Arg{{Name: "pronouns"}, {Name: "description"}, {Name: "plan"}, {Name: "project"}}},
