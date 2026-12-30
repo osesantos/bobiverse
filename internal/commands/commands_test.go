@@ -442,3 +442,13 @@ func TestShopsJobsAndMegastructures(t *testing.T) {
 		t.Fatal("device counts need a number")
 	}
 }
+
+func TestSlingshotsAreLinkedByPatch(t *testing.T) {
+	r, err := find(Device, "link_slingshot").Build("SL3FA90B", map[string]string{"matrix": "0799a49d"})
+	if err != nil || r.Method != http.MethodPatch || r.Path != "/v1/devices/SL3FA90B" || fmt.Sprint(r.Body) != "map[configuration:map[linked_device:0799A49D]]" {
+		t.Fatalf("link_slingshot = %+v %v", r, err)
+	}
+	if got := names(ForDevice("ftl_slingshot", []string{})); !slices.Equal(got, []string{"link_slingshot"}) {
+		t.Fatalf("slingshot offers %v", got)
+	}
+}

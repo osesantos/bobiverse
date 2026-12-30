@@ -143,7 +143,7 @@ var Catalogue = []Command{
 	{Name: "launch", Summary: "Deploy the fleet and start the directive", Scope: Device, Tier: Safe},
 	{Name: "withdraw", Summary: "Recall the fleet and pause; in-flight work stops", Scope: Device, Tier: Safe},
 	{Name: "assemble", Summary: "Bring the fleet to the controller, directive kept", Scope: Device, Tier: Safe},
-	{Name: "activate", Summary: "Resume a paused directive", Scope: Device, Tier: Safe},
+	{Name: "activate", Summary: "Switch the device on (a relay at an L4/L5 point), or resume a paused directive", Scope: Device, Tier: Safe},
 	{Name: "clear_directive", Summary: "Drop the current directive", Scope: Device, Tier: Safe},
 
 	setDirective("transport", "delivery", "Move exact amounts from one place to another, then stop",
@@ -252,6 +252,10 @@ var Catalogue = []Command{
 		Method: http.MethodDelete, Path: "/v1/jobs/{code}"},
 	{Name: "contribute", Summary: "Give devices here to the megastructure; they are consumed", Scope: Location, Tier: Irreversible,
 		Path: "/v1/locations/{code}/contribute", Args: []Arg{{Name: "devices", Kind: DeviceList, Required: true, Hint: "devices at this location"}}},
+
+	{Name: "link_slingshot", Summary: "Bond this slingshot to an empty matrix at the same location; teleport to it from anywhere after", Scope: Device, Tier: Safe,
+		Method: http.MethodPatch, Path: "/v1/devices/{code}", Types: []string{"ftl_slingshot"},
+		Args: []Arg{{Name: "matrix", Kind: DeviceCode, Required: true, Key: "configuration.linked_device", Hint: "empty matrix here"}}},
 
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
