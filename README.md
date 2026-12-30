@@ -78,6 +78,7 @@ bobctl follows the XDG base directories.
 | `~/.config/bobctl/config.json` | Settings: data source and `bobd_url` |
 | `~/.local/state/bobctl/profile.json` | Email, name, timezone, replicant code and name |
 | `~/.local/state/bobctl/read.json` | IDs of the COMMS events you opened |
+| `~/.local/state/bobctl/comms.jsonl` | Every event received, one raw JSON object per line, oldest first, each logged once (LOCAL mode only) |
 | `~/.cache/bobctl/<key>.json` | Cached responses and state, each with `stored_at` and `expires_at` |
 
 `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_CACHE_HOME` are honoured. Deleting the cache folder is always safe.
@@ -100,8 +101,8 @@ On FLEET, `enter` drills from a replicant into its devices, and `esc` comes back
 
 - 🧭 The host vessel is listed first among the devices (`⬢ host`).
 - 🔍 `enter` on a device opens it with two tabs, switched with `tab`:
-  - **DETAILS**: status, wear (operational capacity), task progress, mining totals, cargo and hold, features, available commands, tags. These come from the device list bobctl already fetches, so they cost no extra request and stay live.
-    A spinning braille wireframe sits beside the facts. It is built from the device's `features` (drill for `mine`, engines for `cruise`, a surge ring, sensor dish, fabricator arm, matrix sphere…), so every type gets a fitting model, including ones unlocked later.
+  - **DETAILS**: status, wear (operational capacity), task progress, mining totals, cargo and hold, features, available commands, tags, then the blueprint's characteristics (directives, attach slots, print time) and its short and long description. These come from the device and blueprint lists bobctl already fetches, so they cost no extra request and stay live. `j`/`k` scroll.
+    A spinning braille wireframe sits beside the facts. Each known type is drawn from its blueprint description (the mining drone's six arms, the transport drone's syringe of hoppers, the heaven vessel's long probe…). Types bobctl does not know yet are built from their `features` (drill for `mine`, engines for `cruise`, a surge ring, sensor dish…), so new ones still get a fitting model.
   - **LOGS**: the latest 20 entries from `GET /v1/devices/{code}/logs`, fetched only when the tab opens and cached for 15 s. `enter` reads an entry in full, `r` refreshes.
 - 🔎 Type to filter the menu. Resources are picked from the API's list; other values are typed.
 - 🛡️ Every command shows its exact request before sending. Costly commands preview first where the API supports `dry_run`. Irreversible commands (none yet) need the target code typed.
@@ -120,7 +121,7 @@ bobctl remembers every star the game has listed (`~/.local/state/bobctl/stars.js
 ```
 
 - 🪐 One orbit line on a log scale, so a planet at 0.08 AU and the Oort cloud at 2,676 AU fit together. The habitable zone is shaded above.
-- 🔭 `←`/`→` picks a body. Its panel shows type, distance, moons, salvage and belt resources as gauges. The system panel shows the star, habitable zone, entry point, life, mining bonus, stations and shops.
+- 🔭 `j`/`k` (or `↑`/`↓`) picks a body; `←`/`→` and `h`/`l` switch station as everywhere else. Its panel shows type, distance, moons, salvage and belt resources as gauges. The system panel shows the star, habitable zone, entry point, life, mining bonus, stations and shops.
 - ▲ marks your replicants; dots under a planet are its moons.
 - 🎯 `a` on a mission card (COMMS or the EVENTS list) opens its actions: **resolve** with a readiness note (what's missing, whether a replicant is there), plus **collect** for each transport you own, prefilled with what's still missing (capped by the stock where it is and its free cargo), and **deposit** for loaded transports.
 - ★ `enter` on a body lists the location events (missions) discovered there, from `GET /v1/locations/{body}/events` (cached, cleared when an event is found or completed). `enter` on one opens its mission card; `esc` goes back.

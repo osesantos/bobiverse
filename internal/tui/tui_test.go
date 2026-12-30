@@ -1059,13 +1059,25 @@ func TestStarmapOpensSystemView(t *testing.T) {
 	if !strings.Contains(out, first) {
 		t.Fatal("the first body should be selected and described")
 	}
-	send(m, "right", "right")
+	send(m, "j", "down")
 	if m.sysv.body != 2 || !strings.Contains(screen(m), m.sysv.sys.Bodies[2].Designation) {
-		t.Fatal("right should move to the next body")
+		t.Fatal("j and down should move to the next body")
 	}
-	send(m, "tab")
-	if m.tab != tabComms {
-		t.Fatal("tab should still switch stations")
+	send(m, "k")
+	if m.sysv.body != 1 {
+		t.Fatal("k should move to the previous body")
+	}
+	for _, k := range []string{"right", "l", "tab"} {
+		send(m, "3", k)
+		if m.tab != tabComms {
+			t.Fatalf("%s should switch stations, not bodies", k)
+		}
+	}
+	for _, k := range []string{"left", "h"} {
+		send(m, "3", k)
+		if m.tab != tabFleet {
+			t.Fatalf("%s should switch stations, not bodies", k)
+		}
 	}
 	send(m, "3", "esc")
 	if m.sysv != nil {
@@ -1084,7 +1096,7 @@ func TestSystemViewWithoutSystemSource(t *testing.T) {
 
 func TestTravelFromSystemIsPrefilled(t *testing.T) {
 	m, _ := commandModel(t)
-	send(m, "3", "enter", "right", "right")
+	send(m, "3", "enter", "j", "j")
 	body := m.sysv.sys.Bodies[2].Designation
 	send(m, "a")
 	if m.cmdp == nil || entryNames(m.cmdp.entries)[0] != "travel" {
@@ -1154,7 +1166,7 @@ func TestDevicePopupDetailsAndLogs(t *testing.T) {
 		t.Fatal("enter on a device should open its details, without fetching logs yet")
 	}
 	out := strings.ReplaceAll(screen(m), "\u00a0", " ") // list separators use a non-breaking space
-	for _, want := range []string{"DEVICE · A1B2C3D4", "DETAILS", "mining (carbon)", "condition", "cruise · mine · stow", "128 mined"} {
+	for _, want := range []string{"DEVICE · A1B2C3D4", "DETAILS", "mining (carbon)", "condition", "cruise · mine · stow", "128 mined", "A sturdy drone with a drill"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("details missing %q", want)
 		}
@@ -1348,12 +1360,38 @@ func TestWireframeRendersAndSpins(t *testing.T) {
 func TestFeaturesShapeTheModel(t *testing.T) {
 	plain := deviceMesh(game.Device{Type: "beacon"})
 	drill := deviceMesh(game.Device{Type: "beacon", Features: []string{"mine"}})
-	vessel := deviceMesh(game.Device{Type: "heaven_vessel", Host: true})
+	vessel := deviceMesh(game.Device{Type: "unknown_vessel", Host: true})
 	if len(drill.e) <= len(plain.e) {
 		t.Fatal("mine should add a drill")
 	}
 	if vessel.v[7].x <= plain.v[7].x {
 		t.Fatal("vessels should be built bigger than small devices")
+	}
+}
+
+// modelledTypes are the device types in the game's blueprints and fleet, each drawn from its blueprint description.
+var modelledTypes = []string{"ami_mining_controller", "ami_transport_controller", "autofactory", "cargo_freighter", "cargo_vessel",
+	"compute_core", "empty_replicant_matrix", "replicant_matrix", "ftl_beacon", "ftl_relay", "heaven_vessel", "hull_plate",
+	"maintenance_drone", "matrix_container", "mining_drone", "mobile_fleet", "racing_vessel", "surge_carrier", "surge_plate",
+	"surge_platform", "survey_drone", "transport_drone", "transport_hauler"}
+
+func TestEveryKnownDeviceHasItsOwnModel(t *testing.T) {
+	seen := map[string]string{}
+	for _, typ := range modelledTypes {
+		frame := renderMesh(deviceMesh(game.Device{Type: typ}), 0.7, 34, 11)
+		if frame == renderMesh(featureMesh(game.Device{Type: typ}), 0.7, 34, 11) {
+			t.Errorf("%s falls back to the features model", typ)
+		}
+		if other, dup := seen[frame]; dup && !strings.HasSuffix(typ, "replicant_matrix") {
+			t.Errorf("%s looks the same as %s", typ, other)
+		}
+		seen[frame] = typ
+		m := deviceMesh(game.Device{Type: typ})
+		for _, e := range m.e {
+			if e[0] < 0 || e[1] < 0 || e[0] >= len(m.v) || e[1] >= len(m.v) {
+				t.Fatalf("%s has an edge to a missing point", typ)
+			}
+		}
 	}
 }
 
@@ -1442,7 +1480,7 @@ func TestListRowsAlignContinuationLines(t *testing.T) {
 
 func TestSystemTravelOffersEveryUnitThatCanTravel(t *testing.T) {
 	m, _ := commandModel(t)
-	send(m, "3", "enter", "right", "right")
+	send(m, "3", "enter", "j", "j")
 	dest := m.sysv.sys.Bodies[2].Designation
 	send(m, "a")
 	var labels []string
@@ -1553,7 +1591,7 @@ func TestSystemViewPicksUpNewDataAndKeepsSelection(t *testing.T) {
 	m, inv := commandModel(t)
 	c := &countingSystems{invalidatingFeed: inv}
 	m.feed = c
-	send(m, "3", "enter", "right", "right")
+	send(m, "3", "enter", "j", "j")
 	if c.reads != 1 || m.sysv.body != 2 {
 		t.Fatalf("reads = %d, body = %d", c.reads, m.sysv.body)
 	}
@@ -1619,7 +1657,7 @@ func TestOpeningASystemReadsEveryBodyOnce(t *testing.T) {
 	if len(c.reads) != len(m.sysv.sys.Bodies) {
 		t.Fatalf("opening should read every body once, got %d reads for %d bodies", len(c.reads), len(m.sysv.sys.Bodies))
 	}
-	send(m, "right", "right", "right", "left")
+	send(m, "down", "down", "down", "up")
 	if len(c.reads) != len(m.sysv.sys.Bodies) {
 		t.Fatal("switching bodies must not read again")
 	}
