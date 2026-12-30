@@ -46,13 +46,14 @@ type stubAccounts struct {
 }
 
 type posted struct {
-	path string
-	body map[string]any
+	method string
+	path   string
+	body   map[string]any
 }
 
-func (a *stubAccounts) Post(_ context.Context, _ string, path string, body, out any) error {
+func (a *stubAccounts) Send(_ context.Context, _, method, path string, body, out any) error {
 	b, _ := body.(map[string]any)
-	a.posts = append(a.posts, posted{path: path, body: b})
+	a.posts = append(a.posts, posted{method: method, path: path, body: b})
 	if a.postErr != nil {
 		return a.postErr
 	}
@@ -1959,6 +1960,31 @@ func TestRepairPicksTheMostDamagedDeviceFirst(t *testing.T) {
 	send(m, "enter")
 	if !strings.Contains(screen(m), `"target": "A1B2C3D4"`) {
 		t.Fatalf("the review should send the chosen device:\n%s", screen(m))
+	}
+}
+
+func TestCarrierAttachesDevicesAtItsLocationAndPlatesTaxi(t *testing.T) {
+	m, _ := commandModel(t)
+	bob := &m.snap.Replicants[0]
+	bob.Devices = append(slices.Clone(bob.Devices),
+		game.Device{Code: "SP120A4F", Type: "surge_plate", Location: "SOL-BELT-1", Activity: game.Idle, Commands: []string{"attach", "detach", "travel"}, Capacity: 1},
+		game.Device{Code: "C0FFEE01", Type: "survey_drone", Location: "SOL-3", Activity: game.Idle, Capacity: 1})
+	send(m, "2", "enter", "j", "j", "j", "j", "a")
+	if got := entryNames(m.cmdp.entries); !slices.Contains(got, "attach") || !slices.Contains(got, "detach") || !slices.Contains(got, "taxi_on") || !slices.Contains(got, "taxi_off") {
+		t.Fatalf("a surge plate should offer attach, detach and taxi, got %v", got)
+	}
+	typeText(m, "attach")
+	send(m, "enter")
+	if slices.Contains(m.cmdp.options(0), "C0FFEE01") || slices.Contains(m.cmdp.options(0), "SP120A4F") || !slices.Contains(m.cmdp.options(0), "A1B2C3D4") {
+		t.Fatalf("attach should offer the other devices at the plate's location only, got %v", m.cmdp.options(0))
+	}
+	m.cmdp = nil
+	send(m, "a")
+	typeText(m, "taxi_on")
+	send(m, "enter", "y")
+	p := stub(m).posts
+	if len(p) != 1 || p[0].method != "PATCH" || p[0].path != "/v1/devices/SP120A4F" || fmt.Sprint(p[0].body) != "map[configuration:map[add_tags:[taxi]]]" {
+		t.Fatalf("taxi_on should PATCH the plate's tags, posts = %+v", p)
 	}
 }
 

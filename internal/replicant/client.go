@@ -110,9 +110,9 @@ func (c *Client) Get(ctx context.Context, token, path string, query url.Values, 
 	return c.doAuth(ctx, http.MethodGet, path, strings.TrimSpace(token), nil, out)
 }
 
-// Post sends one action. It is never retried: game commands are not idempotent.
-func (c *Client) Post(ctx context.Context, token, path string, body, out any) error {
-	return c.doAuth(ctx, http.MethodPost, path, strings.TrimSpace(token), body, out)
+// Send sends one action (POST, or PATCH for device settings). It is never retried: game commands are not idempotent.
+func (c *Client) Send(ctx context.Context, token, method, path string, body, out any) error {
+	return c.doAuth(ctx, method, path, strings.TrimSpace(token), body, out)
 }
 
 // MarkRead marks inbox messages as read; repeating it changes nothing, but like every write it is not retried.

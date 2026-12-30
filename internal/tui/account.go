@@ -23,7 +23,7 @@ type API interface {
 	Verify(ctx context.Context, linkOrToken string) (replicant.Verification, error)
 	Me(ctx context.Context, token string) (replicant.Me, error)
 	MarkRead(ctx context.Context, token string, ids []int64) error
-	Post(ctx context.Context, token, path string, body, out any) error
+	Send(ctx context.Context, token, method, path string, body, out any) error
 }
 
 type accountMode int

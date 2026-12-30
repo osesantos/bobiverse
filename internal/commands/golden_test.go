@@ -50,6 +50,8 @@ type exportCommand struct {
 	Preview     bool        `json:"preview,omitempty"`
 	Directive   string      `json:"directive,omitempty"`
 	Controller  string      `json:"controller,omitempty"`
+	Patch       bool        `json:"patch,omitempty"` // settings change, offered on Types whatever available_commands says
+	Types       []string    `json:"types,omitempty"`
 	Invalidates []string    `json:"invalidates"`
 	Args        []exportArg `json:"args"`
 }
@@ -83,7 +85,7 @@ func export() map[string]any {
 	var examples []exportExample
 	for i, c := range Catalogue {
 		ec := exportCommand{Name: c.Name, Title: c.Title(), Summary: c.Summary, Scope: scopeNames[c.Scope], Tier: c.Tier.String(), Preview: c.Preview,
-			Directive: c.Directive, Controller: c.Controller, Invalidates: c.Invalidates("{replicant}"), Args: []exportArg{}}
+			Directive: c.Directive, Controller: c.Controller, Patch: c.Patch != nil, Types: c.Types, Invalidates: c.Invalidates("{replicant}"), Args: []exportArg{}}
 		args := map[string]string{}
 		for _, a := range c.Args {
 			ec.Args = append(ec.Args, exportArg{Name: a.Name, Kind: kindNames[a.Kind], Required: a.Required, Hint: a.Hint, Key: a.Key, Choices: a.Choices})

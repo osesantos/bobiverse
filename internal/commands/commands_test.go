@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 31 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 35 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -260,5 +261,51 @@ func TestMaintenanceDroneOnlyPatrols(t *testing.T) {
 	}
 	if slices.ContainsFunc(ForDevice("mystery_box", []string{"set_directive"}), func(c Command) bool { return c.Directive != "" }) {
 		t.Fatal("an unknown type should get no directives rather than every one")
+	}
+}
+
+func TestCarrierCommandsBuildTheDocumentedBodies(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]string
+		want string
+		tier Tier
+	}{
+		{"attach", map[string]string{"device": "7FE981A0"}, "map[command:attach device:7FE981A0]", Safe},
+		{"detach", nil, "map[command:detach]", Safe},
+		{"compact", nil, "map[command:compact]", Costly},
+		{"unfurl", nil, "map[command:unfurl]", Costly},
+	}
+	for _, c := range cases {
+		cmd := getIn(Device, c.name)
+		r, err := cmd.Build("SP120A4F", c.args)
+		if err != nil || r.Method != http.MethodPost || r.Path != "/v1/devices/SP120A4F" || fmt.Sprint(r.Body) != c.want || cmd.Tier != c.tier {
+			t.Errorf("%s = %v %v %v, want %s (%v)", c.name, r, err, cmd.Tier, c.want, c.tier)
+		}
+	}
+	if _, err := getIn(Device, "attach").Build("SP120A4F", nil); err == nil {
+		t.Error("attach needs the device to couple")
+	}
+}
+
+func TestTaxiTagsASurgePlate(t *testing.T) {
+	for name, want := range map[string]string{"taxi_on": "map[configuration:map[add_tags:[taxi]]]", "taxi_off": "map[configuration:map[remove_tags:[taxi]]]"} {
+		r, err := getIn(Device, name).Build("SP120A4F", nil)
+		if err != nil || r.Method != http.MethodPatch || r.Path != "/v1/devices/SP120A4F" || fmt.Sprint(r.Body) != want {
+			t.Errorf("%s = %v %v, want PATCH %s", name, r, err, want)
+		}
+	}
+	titles := func(typ string) []string {
+		var out []string
+		for _, c := range ForDevice(typ, []string{"attach", "detach", "travel"}) {
+			out = append(out, c.Title())
+		}
+		return out
+	}
+	if got := titles("surge_plate"); !slices.Contains(got, "taxi_on") || !slices.Contains(got, "taxi_off") || !slices.Contains(got, "attach") {
+		t.Errorf("a plate should offer taxi on and off beside its commands, got %v", got)
+	}
+	if got := titles("surge_carrier"); slices.Contains(got, "taxi_on") {
+		t.Errorf("only plates run taxi, got %v", got)
 	}
 }

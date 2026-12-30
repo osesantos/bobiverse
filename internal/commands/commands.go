@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -67,6 +68,10 @@ type Command struct {
 	// Directive makes this a set_directive variant, offered on controllers whose type names Controller.
 	Directive  string
 	Controller string
+	// Patch makes this a device settings change (PATCH /v1/devices/{code} with this body) instead of a command.
+	// It is not in available_commands, so it is offered on the device types in Types.
+	Patch map[string]any
+	Types []string
 }
 
 // Title is how the command is listed: the name, or "directive <name>" for set_directive variants.
@@ -154,6 +159,16 @@ var Catalogue = []Command{
 	setDirective("survey", "belt_search", "Keep hunting the belt for new sites"),
 	setDirective("maintenance", "patrol", "Repair your most damaged device in the system, then the next"),
 
+	{Name: "attach", Summary: "Couple a device at this location to the carrier", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "device", Kind: DeviceCode, Required: true, Hint: "device code, such as 7FE981A0"}}},
+	{Name: "detach", Summary: "Release every attached device here", Scope: Device, Tier: Safe},
+	{Name: "compact", Summary: "Fold a large device to carry it; offline for 30% of its print time", Scope: Device, Tier: Costly},
+	{Name: "unfurl", Summary: "Rebuild a compacted device; offline for 30% of its print time", Scope: Device, Tier: Costly},
+	{Name: "taxi_on", Summary: "Lend this plate to transport controllers for ferry runs", Scope: Device, Tier: Safe,
+		Patch: map[string]any{"configuration": map[string]any{"add_tags": []string{"taxi"}}}, Types: []string{"surge_plate"}},
+	{Name: "taxi_off", Summary: "Take this plate out of the ferry pool", Scope: Device, Tier: Safe,
+		Patch: map[string]any{"configuration": map[string]any{"remove_tags": []string{"taxi"}}}, Types: []string{"surge_plate"}},
+
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
 }
@@ -163,7 +178,7 @@ var Catalogue = []Command{
 func For(scope Scope, available []string) []Command {
 	var out []Command
 	for _, c := range Catalogue {
-		if c.Scope == scope && (scope != Device || available == nil || slices.Contains(available, c.Name)) {
+		if c.Scope == scope && (scope != Device || available == nil || slices.Contains(available, c.Name)) && c.Patch == nil {
 			out = append(out, c)
 		}
 	}
@@ -173,9 +188,15 @@ func For(scope Scope, available []string) []Command {
 // ForDevice is For on one device, keeping only the directives its type runs (a mining_controller gets the
 // mining ones, a maintenance_drone patrol). Unknown types get none, rather than every directive.
 func ForDevice(deviceType string, available []string) []Command {
-	return slices.DeleteFunc(For(Device, available), func(c Command) bool {
+	out := slices.DeleteFunc(For(Device, available), func(c Command) bool {
 		return c.Directive != "" && !strings.Contains(deviceType, c.Controller)
 	})
+	for _, c := range Catalogue {
+		if c.Patch != nil && slices.Contains(c.Types, deviceType) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Request is one HTTP call, ready for the API client.
@@ -235,6 +256,9 @@ func (c Command) Build(target string, args map[string]string) (Request, error) {
 		return Request{Method: http.MethodPost, Path: "/v1/locations/" + url.PathEscape(loc) + "/events/" + url.PathEscape(designation), Body: body}, nil
 	}
 	code := url.PathEscape(target)
+	if c.Patch != nil {
+		return Request{Method: http.MethodPatch, Path: "/v1/devices/" + code, Body: maps.Clone(c.Patch)}, nil
+	}
 	if c.Scope == Device {
 		body["command"] = c.Name
 		return Request{Method: http.MethodPost, Path: "/v1/devices/" + code, Body: body}, nil

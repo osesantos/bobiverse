@@ -42,6 +42,7 @@ type cmdPopup struct {
 	places        []string          // locations in the system, for Place args
 	units         []string          // your other devices in the system, most damaged first, for DeviceCode args
 	unitLabels    map[string]string // device type and condition, by code
+	here          []string          // units at the device's own location, for attach
 	stock         map[string]int    // collect_resources: stock where the device stands; nil keeps the text field
 	load          map[string]int    // collect_resources: the amount chosen per resource
 	free          int               // free cargo, or -1 when the hold has no known capacity
@@ -157,6 +158,11 @@ func (m *Model) openCommands() {
 		}
 		p.scope, p.target, p.label, p.location = commands.Device, d.Code, d.Type+" "+d.Code, d.Location
 		p.units, p.unitLabels = repairTargets(m.snap, r.Star, d.Code)
+		for _, c := range p.units {
+			if m.deviceLocation(c) == d.Location {
+				p.here = append(p.here, c)
+			}
+		}
 		cmds = commands.ForDevice(d.Type, d.Commands)
 	}
 	p.entries = p.sameTarget(cmds)
@@ -199,6 +205,8 @@ func (p *cmdPopup) options(i int) []string {
 		return commands.Resources
 	case k == commands.Site && len(p.sites) > 0:
 		return append([]string{""}, p.sites...)
+	case k == commands.DeviceCode && p.cmd.Name == "attach":
+		return p.here // nil when nothing else is here, so the code is typed
 	case k == commands.DeviceCode && len(p.units) > 0:
 		return p.units
 	case k == commands.Place && len(p.places) > 0:
@@ -324,6 +332,15 @@ func (p *cmdPopup) checklistLines(label string, focused bool) []string {
 		label = strings.Repeat(" ", 16)
 	}
 	return out
+}
+
+func (m *Model) deviceLocation(code string) string {
+	for _, r := range m.snap.Replicants {
+		if i := slices.IndexFunc(r.Devices, func(d game.Device) bool { return d.Code == code }); i >= 0 {
+			return r.Devices[i].Location
+		}
+	}
+	return ""
 }
 
 // repairTargets lists the devices in star other than self, most damaged first (unknown condition last),
@@ -654,7 +671,7 @@ func (m *Model) startReview() tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 		defer cancel()
 		var out map[string]any
-		err := api.Post(ctx, tok, req.Path, req.Body, &out)
+		err := api.Send(ctx, tok, req.Method, req.Path, req.Body, &out)
 		return cmdPreviewMsg{out: out, err: err}
 	}
 }
@@ -672,7 +689,7 @@ func (m *Model) sendCommand() tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 		defer cancel()
 		var out map[string]any
-		err := api.Post(ctx, tok, req.Path, req.Body, &out)
+		err := api.Send(ctx, tok, req.Method, req.Path, req.Body, &out)
 		return cmdSentMsg{out: out, err: err}
 	}
 }
