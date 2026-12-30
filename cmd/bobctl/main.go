@@ -37,6 +37,7 @@ func main() {
 	}
 	local := tui.Local{ConfigDir: cfgDir, Configs: localstate.Configs{Dir: cfgDir}, StateDir: state, CacheDir: cache, Profiles: localstate.Profiles{Dir: state}, Cache: localstate.NewCache(cache, time.Now), Reads: localstate.ReadMarks{Dir: state}}
 	api := replicant.New()
+	comms := &localstate.CommsLog{Dir: state}
 	sources := func(cfg localstate.Config, token string) tui.Feed {
 		switch {
 		case cfg.Source == localstate.SourceBobd:
@@ -46,6 +47,7 @@ func main() {
 		}
 		f := live.New(api, token, local.Cache, time.Now)
 		f.Known = &localstate.KnownStars{Dir: state}
+		f.Comms = comms
 		return f
 	}
 	m := tui.New(sources, keyring{}, api, local, time.Now, tui.OmarchyDir())

@@ -65,6 +65,8 @@ type Feed struct {
 
 	// Known remembers every star listed so far, so the map keeps sectors you have left; nil keeps none.
 	Known *localstate.KnownStars
+	// Comms appends every event received to a durable history; nil keeps none.
+	Comms *localstate.CommsLog
 }
 
 // New returns a feed that starts fetching on the first Snapshot call.
@@ -449,6 +451,13 @@ func (f *Feed) build(ctx context.Context) (game.Snapshot, error) {
 
 	ev, err := fetch[eventsResp](ctx, f, "events", "/v1/events", url.Values{"limit": {"50"}}, ttlEvents)
 	keep(err)
+	if f.Comms != nil {
+		raw := make([]any, len(ev.Events))
+		for i, e := range ev.Events {
+			raw[i] = e
+		}
+		keep(f.Comms.Append(raw))
+	}
 	for _, e := range ev.Events {
 		s.Events = append(s.Events, game.Event{
 			ID: e.ID, Name: e.Event, Category: e.Category, DeviceCode: e.DeviceCode, Star: e.Star, Location: e.Location,
