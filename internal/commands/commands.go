@@ -257,6 +257,16 @@ var Catalogue = []Command{
 		Method: http.MethodPatch, Path: "/v1/devices/{code}", Types: []string{"ftl_slingshot"},
 		Args: []Arg{{Name: "matrix", Kind: DeviceCode, Required: true, Key: "configuration.linked_device", Hint: "empty matrix here"}}},
 
+	{Name: "simulate", Summary: "Enter a speed-trial simulation; the entry devices deployed here are consumed", Scope: Device, Tier: Irreversible,
+		Path: "/v1/devices/{code}/simulate", Types: []string{"replicant_interface"},
+		Args: []Arg{{Name: "scenario", Required: true, Hint: "mining_rush"}, {Name: "replicant_code", Kind: DeviceCode, Required: true, Hint: "your replicant here"}}},
+	{Name: "abandon_simulation", Summary: "Quit your simulation: no score, no refund", Scope: Device, Tier: Irreversible,
+		Method: http.MethodDelete, Path: "/v1/devices/{code}/simulate/{simulation_id}", Types: []string{"replicant_interface"},
+		Args: []Arg{{Name: "simulation_id", Required: true, Hint: "42"}}},
+	{Name: "edit_profile", Summary: "Set your public profile: pronouns, description, plan, project", Scope: Replicant, Tier: Safe,
+		Method: http.MethodPatch, Path: "/v1/replicants/{code}",
+		Args: []Arg{{Name: "pronouns"}, {Name: "description"}, {Name: "plan"}, {Name: "project"}}},
+
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
 }
@@ -266,7 +276,7 @@ var Catalogue = []Command{
 func For(scope Scope, available []string) []Command {
 	var out []Command
 	for _, c := range Catalogue {
-		if c.Scope == scope && (scope != Device || available == nil || slices.Contains(available, c.Name)) && c.Patch == nil && c.Path == "" {
+		if c.Scope == scope && (scope != Device || available == nil || slices.Contains(available, c.Name)) && c.Patch == nil && (c.Path == "" || scope == Replicant) {
 			out = append(out, c)
 		}
 	}

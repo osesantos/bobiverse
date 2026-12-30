@@ -28,7 +28,7 @@ func getIn(scope Scope, name string) Command {
 }
 
 func TestForFiltersByScopeAndServerList(t *testing.T) {
-	if got := names(For(Replicant, nil)); !slices.Equal(got, []string{"travel", "scan", "print", "teleport", "transfer"}) {
+	if got := names(For(Replicant, nil)); !slices.Equal(got, []string{"travel", "scan", "print", "teleport", "transfer", "edit_profile"}) {
 		t.Fatalf("replicant commands = %v", got)
 	}
 	if got := names(For(Device, []string{"stow", "retarget", "self_destruct"})); !slices.Equal(got, []string{"stow", "retarget"}) {
@@ -94,7 +94,7 @@ func TestOnlyCommandsThatCannotBeUndoneAreIrreversible(t *testing.T) {
 			got = append(got, c.Name)
 		}
 	}
-	want := []string{"clear_queue", "rename", "decommission", "replicate", "change_owner", "teleport", "transfer", "research", "upload", "retrieve", "detonate", "buy", "abandon_job", "contribute"}
+	want := []string{"clear_queue", "rename", "decommission", "replicate", "change_owner", "teleport", "transfer", "research", "upload", "retrieve", "detonate", "buy", "abandon_job", "contribute", "simulate", "abandon_simulation"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("irreversible = %v, want %v", got, want)
 	}
@@ -340,7 +340,7 @@ func TestEndpointsAreOfferedByTypeNotByAvailableCommands(t *testing.T) {
 	for _, c := range ForDevice("replicant_interface", []string{}) {
 		got = append(got, c.Name)
 	}
-	if !slices.Equal(got, []string{"research", "upload"}) {
+	if !slices.Equal(got, []string{"research", "upload", "simulate", "abandon_simulation"}) {
 		t.Fatalf("interface offers %v", got)
 	}
 	if slices.ContainsFunc(For(Device, nil), func(c Command) bool { return c.Path != "" }) {
@@ -450,5 +450,23 @@ func TestSlingshotsAreLinkedByPatch(t *testing.T) {
 	}
 	if got := names(ForDevice("ftl_slingshot", []string{})); !slices.Equal(got, []string{"link_slingshot"}) {
 		t.Fatalf("slingshot offers %v", got)
+	}
+}
+
+func TestSimulationsAndProfile(t *testing.T) {
+	r, err := find(Device, "simulate").Build("A1B2C3D4", map[string]string{"scenario": "mining_rush", "replicant_code": "7a303e2a"})
+	if err != nil || r.Path != "/v1/devices/A1B2C3D4/simulate" || fmt.Sprint(r.Body) != "map[replicant_code:7A303E2A scenario:mining_rush]" {
+		t.Fatalf("simulate = %+v %v", r, err)
+	}
+	r, _ = find(Device, "abandon_simulation").Build("A1B2C3D4", map[string]string{"simulation_id": "42"})
+	if r.Method != http.MethodDelete || r.Path != "/v1/devices/A1B2C3D4/simulate/42" {
+		t.Fatalf("abandon = %+v", r)
+	}
+	r, _ = find(Replicant, "edit_profile").Build("46B758F7", map[string]string{"plan": "Two more autofactories"})
+	if r.Method != http.MethodPatch || r.Path != "/v1/replicants/46B758F7" || fmt.Sprint(r.Body) != "map[plan:Two more autofactories]" {
+		t.Fatalf("edit_profile = %+v", r)
+	}
+	if !slices.Contains(names(ForDevice("replicant_interface", []string{})), "simulate") {
+		t.Fatal("interfaces offer simulate")
 	}
 }
