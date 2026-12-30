@@ -19,7 +19,9 @@ type Scope int
 const (
 	Replicant Scope = iota
 	Device
-	Event // a location event; the target is "LOCATION/DESIGNATION"
+	Event    // a location event; the target is "LOCATION/DESIGNATION"
+	Job      // a station job; the target is its id
+	Location // a location such as a megastructure; the target is its code
 )
 
 // Tier decides how much confirmation a command needs before it is sent.
@@ -48,6 +50,7 @@ const (
 	Place                        // a location in the device's system; the TUI offers the system's bodies
 	Number                       // a number, such as a queue index or a quantity
 	Vector                       // a galactic position "x, y, z" in light years
+	DeviceCounts                 // device types and how many, such as "5 point_defence_array"
 )
 
 type Arg struct {
@@ -227,6 +230,29 @@ var Catalogue = []Command{
 		Method: http.MethodPatch, Path: "/v1/devices/{code}", Types: []string{"trajectory_deflector"},
 		Args: []Arg{{Name: "direction", Required: true, Key: "configuration.settings.direction", Choices: []string{"steepen", "shallow"}}}},
 
+	setDirective("trade", "trade", "Open the shop: its name, description and BobNet announcement",
+		Arg{Name: "name", Required: true, Key: cfg("name"), Hint: "Bob's Bits and Bobs"},
+		Arg{Name: "description", Key: cfg("description")}, Arg{Name: "announcement", Key: cfg("announcement")}),
+	{Name: "buy", Summary: "Pay this trade's price and take its reward (your replicant must be at the shop)", Scope: Device, Tier: Irreversible,
+		Path: "/v1/devices/{code}/trades/{trade_code}", Types: []string{"ami_trade_controller"},
+		Args: []Arg{{Name: "trade_code", Required: true, Hint: "TRD-1A893F"}}},
+	{Name: "create_trade", Summary: "List a trade; its rewards go into escrow", Scope: Device, Tier: Costly,
+		Path: "/v1/devices/{code}/trades", Types: []string{"ami_trade_controller"},
+		Args: []Arg{{Name: "name", Required: true, Hint: "Cheap mining drones"}, {Name: "stock", Kind: Number, Required: true, Hint: "3"},
+			{Name: "pay_resources", Kind: ResourceList, Key: "criteria.resources", Hint: "100 structural"},
+			{Name: "pay_devices", Kind: DeviceCounts, Key: "criteria.devices", Hint: "1 compute_core"},
+			{Name: "give_resources", Kind: ResourceList, Key: "rewards.resources", Hint: "150 volatiles"},
+			{Name: "give_devices", Kind: DeviceCounts, Key: "rewards.devices", Hint: "5 mining_drone"}}},
+	{Name: "delete_trade", Summary: "Remove a trade; its escrow comes back to you", Scope: Device, Tier: Safe,
+		Method: http.MethodDelete, Path: "/v1/devices/{code}/trades/{trade_code}", Types: []string{"ami_trade_controller"},
+		Args: []Arg{{Name: "trade_code", Required: true, Hint: "TRD-E400B1"}}},
+	{Name: "accept_job", Summary: "Take this job (one at a time; the deadline starts)", Scope: Job, Tier: Costly, Path: "/v1/jobs/{code}/accept"},
+	{Name: "complete_job", Summary: "Hand in the job at the station", Scope: Job, Tier: Safe, Path: "/v1/jobs/{code}/complete"},
+	{Name: "abandon_job", Summary: "Drop the job (reputation loss with its faction)", Scope: Job, Tier: Irreversible,
+		Method: http.MethodDelete, Path: "/v1/jobs/{code}"},
+	{Name: "contribute", Summary: "Give devices here to the megastructure; they are consumed", Scope: Location, Tier: Irreversible,
+		Path: "/v1/locations/{code}/contribute", Args: []Arg{{Name: "devices", Kind: DeviceList, Required: true, Hint: "devices at this location"}}},
+
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
 }
@@ -348,6 +374,8 @@ func (a Arg) value(v string) (any, error) {
 		return strings.Fields(strings.ToUpper(strings.ReplaceAll(v, ",", " "))), nil
 	case DeviceCode:
 		return strings.ToUpper(v), nil
+	case DeviceCounts:
+		return parseCounts(v)
 	case Number:
 		n, err := strconv.ParseFloat(v, 64)
 		if err != nil {
@@ -437,6 +465,22 @@ func (c Command) BuildPreview(target string, args map[string]string) (Request, b
 
 // ParseResources reads amounts written the way bobctl shows them: "250 conductive, silicates 100, rares:5".
 // Blank means none.
+func parseCounts(s string) (map[string]int, error) {
+	out := map[string]int{}
+	for part := range strings.SplitSeq(s, ",") {
+		f := strings.Fields(part)
+		if len(f) == 0 {
+			continue
+		}
+		n, err := strconv.Atoi(f[0])
+		if len(f) != 2 || err != nil || n <= 0 {
+			return nil, fmt.Errorf("write devices like \"5 point_defence_array\", got %q", strings.TrimSpace(part))
+		}
+		out[f[1]] += n
+	}
+	return out, nil
+}
+
 func ParseResources(s string) (map[string]int, error) {
 	out := map[string]int{}
 	for part := range strings.SplitSeq(s, ",") {

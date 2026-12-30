@@ -73,13 +73,13 @@ type exportExample struct {
 }
 
 var (
-	scopeNames = []string{"replicant", "device", "event"}
-	kindNames  = []string{"text", "resource", "resource_list", "site", "device_code", "device_list", "resource_names", "ratios", "bool", "place", "number", "vector"}
+	scopeNames = []string{"replicant", "device", "event", "job", "location"}
+	kindNames  = []string{"text", "resource", "resource_list", "site", "device_code", "device_list", "resource_names", "ratios", "bool", "place", "number", "vector", "device_counts"}
 	// samples fill every arg of an example with a valid value of its kind.
 	samples = map[ArgKind]string{
 		Text: "SOL-BELT-1", Place: "SOL-BELT-1", Resource: "carbon", ResourceList: "250 conductive, 100 silicates", Site: "SOL-4-SAL-1",
 		DeviceCode: "A1B2C3D4", DeviceList: "a1b2c3d4, E5F60718", ResourceNames: "carbon, rares", Ratios: "0.5 structural, 0.25 conductive", Bool: "yes",
-		Number: "3", Vector: "-372.5, 13.1, 0",
+		Number: "3", Vector: "-372.5, 13.1, 0", DeviceCounts: "5 point_defence_array",
 	}
 )
 

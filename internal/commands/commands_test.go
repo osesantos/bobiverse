@@ -34,7 +34,7 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Device, []string{"stow", "retarget", "self_destruct"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 48 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 49 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -94,7 +94,7 @@ func TestOnlyCommandsThatCannotBeUndoneAreIrreversible(t *testing.T) {
 			got = append(got, c.Name)
 		}
 	}
-	want := []string{"clear_queue", "rename", "decommission", "replicate", "change_owner", "teleport", "transfer", "research", "upload", "retrieve", "detonate"}
+	want := []string{"clear_queue", "rename", "decommission", "replicate", "change_owner", "teleport", "transfer", "research", "upload", "retrieve", "detonate", "buy", "abandon_job", "contribute"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("irreversible = %v, want %v", got, want)
 	}
@@ -408,5 +408,37 @@ func TestDetonateLaunchesAKuiperObject(t *testing.T) {
 	r, err := c.Build("FC838B3F", map[string]string{"target": "DELTA-KUIPER-001", "destination": "DELTA-3"})
 	if err != nil || c.Tier != Irreversible || r.Body["command"] != "detonate" || r.Body["target"] != "DELTA-KUIPER-001" || r.Body["destination"] != "DELTA-3" {
 		t.Fatalf("detonate = %+v %v", r, err)
+	}
+}
+
+func TestShopsJobsAndMegastructures(t *testing.T) {
+	r, err := find(Device, "buy").Build("93C4B199", map[string]string{"trade_code": "TRD-1A893F"})
+	if err != nil || r.Path != "/v1/devices/93C4B199/trades/TRD-1A893F" || len(r.Body) != 0 || find(Device, "buy").Tier != Irreversible {
+		t.Fatalf("buy = %+v %v", r, err)
+	}
+	r, err = find(Device, "create_trade").Build("TC4488AA", map[string]string{"name": "PDA x5", "stock": "3",
+		"pay_resources": "100 structural, 100 volatiles", "give_devices": "5 point_defence_array"})
+	if err != nil || r.Path != "/v1/devices/TC4488AA/trades" ||
+		fmt.Sprint(r.Body) != "map[criteria:map[resources:map[structural:100 volatiles:100]] name:PDA x5 rewards:map[devices:map[point_defence_array:5]] stock:3]" {
+		t.Fatalf("create_trade = %+v %v", r.Body, err)
+	}
+	if r, _ := find(Device, "delete_trade").Build("TC1", map[string]string{"trade_code": "TRD-E400B1"}); r.Method != http.MethodDelete || r.Path != "/v1/devices/TC1/trades/TRD-E400B1" {
+		t.Fatalf("delete_trade = %+v", r)
+	}
+	if got := names(ForDevice("ami_trade_controller", []string{"set_directive"})); !slices.Contains(got, "set_directive") || !slices.Contains(got, "create_trade") {
+		t.Fatalf("trade controller offers %v", got)
+	}
+	for name, want := range map[string]string{"accept_job": "POST /v1/jobs/42/accept", "complete_job": "POST /v1/jobs/42/complete", "abandon_job": "DELETE /v1/jobs/42"} {
+		r, _ := find(Job, name).Build("42", nil)
+		if r.Method+" "+r.Path != want {
+			t.Errorf("%s = %s %s", name, r.Method, r.Path)
+		}
+	}
+	r, _ = find(Location, "contribute").Build("FLARM-OBJ-1", map[string]string{"devices": "a473f411, F54FA154"})
+	if r.Path != "/v1/locations/FLARM-OBJ-1/contribute" || fmt.Sprint(r.Body) != "map[devices:[A473F411 F54FA154]]" {
+		t.Fatalf("contribute = %+v", r)
+	}
+	if _, err := find(Device, "create_trade").Build("TC1", map[string]string{"name": "x", "stock": "1", "give_devices": "five drones"}); err == nil {
+		t.Fatal("device counts need a number")
 	}
 }
