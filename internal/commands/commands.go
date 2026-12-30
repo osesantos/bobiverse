@@ -90,6 +90,10 @@ func (c Command) Title() string {
 
 func cfg(k string) string { return "configuration." + k }
 
+// terraformers are the device types whose strength can be set (docs: terraforming components).
+var terraformers = []string{"orbital_mirror", "thermal_lance", "orbital_shade", "cryo_disperser", "atmo_processor", "gas_separator",
+	"filtration_array", "aquifer_tap", "bio_seeder", "harmonic_dampener"}
+
 var (
 	recallArg   = Arg{Name: "recall", Kind: Bool, Key: cfg("recall"), Choices: []string{"yes", "no"}}
 	priorityArg = Arg{Name: "priority", Kind: ResourceNames, Key: cfg("priority"), Hint: "carbon, rares · blank: none"}
@@ -206,6 +210,22 @@ var Catalogue = []Command{
 		Args: []Arg{{Name: "device_code", Kind: DeviceCode, Required: true, Hint: "a device of yours deployed here"}}},
 	{Name: "retrieve", Summary: "Take this locker's loadout (once per account)", Scope: Device, Tier: Irreversible,
 		Path: "/v1/devices/{code}/retrieve", Types: []string{"equipment_locker"}},
+
+	{Name: "detect_object", Summary: "Search the Kuiper belt for objects (about 1 hour; found ones stay 24 hours)", Scope: Device, Tier: Safe},
+	{Name: "detonate", Summary: "Fire this vector charge: launch a Kuiper object at a planet or moon (consumed)", Scope: Device, Tier: Irreversible,
+		Args: []Arg{{Name: "target", Required: true, Hint: "DELTA-KUIPER-001"}, {Name: "destination", Kind: Place, Required: true}}},
+	{Name: "set_strength", Summary: "Set a terraforming device's strength (0 to 1)", Scope: Device, Tier: Safe,
+		Method: http.MethodPatch, Path: "/v1/devices/{code}", Types: terraformers,
+		Args: []Arg{{Name: "strength", Kind: Number, Required: true, Hint: "0.75", Key: "configuration.settings.strength"}}},
+	{Name: "set_direction", Summary: "Run a reversible terraformer forwards or in reverse", Scope: Device, Tier: Safe,
+		Method: http.MethodPatch, Path: "/v1/devices/{code}", Types: []string{"atmo_processor", "gas_separator", "aquifer_tap"},
+		Args: []Arg{{Name: "direction", Required: true, Key: "configuration.settings.direction", Choices: []string{"increase", "decrease"}}}},
+	{Name: "propulsor_mode", Summary: "Divert the asteroid, or speed it up or slow it down", Scope: Device, Tier: Safe,
+		Method: http.MethodPatch, Path: "/v1/devices/{code}", Types: []string{"propulsor"},
+		Args: []Arg{{Name: "direction", Required: true, Key: "configuration.settings.direction", Choices: []string{"diversion", "increase", "decrease"}}}},
+	{Name: "deflector_angle", Summary: "Steepen or shallow the asteroid's approach", Scope: Device, Tier: Safe,
+		Method: http.MethodPatch, Path: "/v1/devices/{code}", Types: []string{"trajectory_deflector"},
+		Args: []Arg{{Name: "direction", Required: true, Key: "configuration.settings.direction", Choices: []string{"steepen", "shallow"}}}},
 
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},

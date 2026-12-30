@@ -31,10 +31,10 @@ func TestForFiltersByScopeAndServerList(t *testing.T) {
 	if got := names(For(Replicant, nil)); !slices.Equal(got, []string{"travel", "scan", "print", "teleport", "transfer"}) {
 		t.Fatalf("replicant commands = %v", got)
 	}
-	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
+	if got := names(For(Device, []string{"stow", "retarget", "self_destruct"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 46 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 48 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -94,7 +94,7 @@ func TestOnlyCommandsThatCannotBeUndoneAreIrreversible(t *testing.T) {
 			got = append(got, c.Name)
 		}
 	}
-	want := []string{"clear_queue", "rename", "decommission", "replicate", "change_owner", "teleport", "transfer", "research", "upload", "retrieve"}
+	want := []string{"clear_queue", "rename", "decommission", "replicate", "change_owner", "teleport", "transfer", "research", "upload", "retrieve", "detonate"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("irreversible = %v, want %v", got, want)
 	}
@@ -384,4 +384,29 @@ func find(scope Scope, name string) Command {
 		panic("no command " + name)
 	}
 	return Catalogue[i]
+}
+
+func TestTerraformSettingsArePatchedByType(t *testing.T) {
+	r, err := find(Device, "set_strength").Build("7a3f1b2e", map[string]string{"strength": "0.75"})
+	if err != nil || r.Method != http.MethodPatch || r.Path != "/v1/devices/7a3f1b2e" || fmt.Sprint(r.Body) != "map[configuration:map[settings:map[strength:0.75]]]" {
+		t.Fatalf("set_strength = %+v %v", r, err)
+	}
+	if got := names(ForDevice("gas_separator", []string{})); !slices.Equal(got, []string{"set_strength", "set_direction"}) {
+		t.Fatalf("gas separator offers %v", got)
+	}
+	if got := names(ForDevice("orbital_mirror", []string{})); !slices.Equal(got, []string{"set_strength"}) {
+		t.Fatalf("a mirror is not reversible, got %v", got)
+	}
+	r, _ = find(Device, "propulsor_mode").Build("P1", map[string]string{"direction": "diversion"})
+	if fmt.Sprint(r.Body) != "map[configuration:map[settings:map[direction:diversion]]]" {
+		t.Fatalf("propulsor_mode = %+v", r.Body)
+	}
+}
+
+func TestDetonateLaunchesAKuiperObject(t *testing.T) {
+	c := find(Device, "detonate")
+	r, err := c.Build("FC838B3F", map[string]string{"target": "DELTA-KUIPER-001", "destination": "DELTA-3"})
+	if err != nil || c.Tier != Irreversible || r.Body["command"] != "detonate" || r.Body["target"] != "DELTA-KUIPER-001" || r.Body["destination"] != "DELTA-3" {
+		t.Fatalf("detonate = %+v %v", r, err)
+	}
 }
