@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -169,10 +170,30 @@ func (m *Model) deviceDetails(d game.Device, textW int) []string {
 		lines = append(lines, row("", sMuted.Render("bright ones are in the a menu")))
 	}
 	lines = append(lines, listRows("tags", d.Tags, func(s string) string { return sPrimary.Render(s) }, textW)...)
-	if d.Description != "" {
-		lines = append(lines, "", sMuted.Render(d.Description))
+	b, _ := m.blueprintFor(d.Type)
+	lines = append(lines, listRows("directives", b.Directives, plain, textW)...)
+	if b.Attach > 0 {
+		lines = append(lines, row("attach", sText.Render(fmt.Sprintf("%d devices", b.Attach))))
+	}
+	if b.PrintTime > 0 {
+		lines = append(lines, row("print time", sText.Render(game.Duration(b.PrintTime))))
+	}
+	if short := cmp.Or(d.Description, b.Short); short != "" {
+		lines = append(lines, "", sText.Render(ansi.Wrap(short, textW, " ")))
+	}
+	if b.Description != "" {
+		lines = append(lines, "", sMuted.Render(ansi.Wrap(b.Description, textW, " ")))
 	}
 	return lines
+}
+
+// blueprintFor finds the blueprint of a device type, for the characteristics the device list does not carry.
+func (m *Model) blueprintFor(deviceType string) (game.Blueprint, bool) {
+	i := slices.IndexFunc(m.snap.Blueprints, func(b game.Blueprint) bool { return b.DeviceType == deviceType })
+	if i < 0 {
+		return game.Blueprint{}, false
+	}
+	return m.snap.Blueprints[i], true
 }
 
 // listRows lays out a labelled list across as many lines as it needs, continuation lines aligned under the first item.
@@ -247,7 +268,7 @@ func (m *Model) deviceOverlay(h int) string {
 		"",
 	}
 	var body []string
-	hints := "tab logs · a commands · esc close"
+	hints := "tab logs · j/k scroll · a commands · esc close"
 	if p.tab == tabDetails {
 		body = m.detailsWithModel(d, textW)
 	} else {
