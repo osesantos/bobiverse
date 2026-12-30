@@ -737,7 +737,13 @@
       "summary": "Lend this plate to transport controllers for ferry runs",
       "scope": "device",
       "tier": "safe",
-      "patch": true,
+      "patch": {
+        "configuration": {
+          "add_tags": [
+            "taxi"
+          ]
+        }
+      },
       "types": [
         "surge_plate"
       ],
@@ -754,7 +760,13 @@
       "summary": "Take this plate out of the ferry pool",
       "scope": "device",
       "tier": "safe",
-      "patch": true,
+      "patch": {
+        "configuration": {
+          "remove_tags": [
+            "taxi"
+          ]
+        }
+      },
       "types": [
         "surge_plate"
       ],
