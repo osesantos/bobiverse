@@ -46,6 +46,8 @@ const (
 	Ratios                       // shares such as "0.5 structural, 0.25 conductive"
 	Bool                         // yes or no
 	Place                        // a location in the device's system; the TUI offers the system's bodies
+	Number                       // a number, such as a queue index or a quantity
+	Vector                       // a galactic position "x, y, z" in light years
 )
 
 type Arg struct {
@@ -72,6 +74,10 @@ type Command struct {
 	// It is not in available_commands, so it is offered on the device types in Types.
 	Patch map[string]any
 	Types []string
+	// Path makes this a REST call instead of a device command: Method (POST by default) on this path, with
+	// {code} the target and {arg} any argument; the other arguments are the body. Offered on Types, like Patch.
+	Method string
+	Path   string
 }
 
 // Title is how the command is listed: the name, or "directive <name>" for set_directive variants.
@@ -169,6 +175,38 @@ var Catalogue = []Command{
 	{Name: "taxi_off", Summary: "Take this plate out of the ferry pool", Scope: Device, Tier: Safe,
 		Patch: map[string]any{"configuration": map[string]any{"remove_tags": []string{"taxi"}}}, Types: []string{"surge_plate"}},
 
+	{Name: "enqueue_print", Summary: "Add devices to the autofactory's print queue", Scope: Device, Tier: Costly,
+		Args: []Arg{{Name: "device_type", Required: true, Hint: "mining_drone"}, {Name: "quantity", Kind: Number, Hint: "1"}}},
+	{Name: "dequeue_print", Summary: "Remove one entry from the print queue", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "index", Kind: Number, Required: true, Hint: "0 is the next print"}}},
+	{Name: "clear_queue", Summary: "Empty the whole print queue", Scope: Device, Tier: Irreversible},
+	{Name: "set_welcome_message", Summary: "Greet replicants who enter this hub's system", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "message", Required: true, Hint: "up to 500 characters"}}},
+	{Name: "rename", Summary: "Rename a body in this hub's system", Scope: Device, Tier: Irreversible,
+		Args: []Arg{{Name: "designation", Kind: Place, Required: true}, {Name: "new_name", Required: true, Hint: "New Havana"}}},
+	{Name: "prospect", Summary: "Search beyond the catalogue for new stars (once per star)", Scope: Device, Tier: Costly},
+	{Name: "triangulate", Summary: "Locate a spectral signature (1 hour)", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "signature", Required: true, Hint: "a3f7c2e8b1d94f06"}, {Name: "target", Kind: Vector, Required: true, Hint: "-372.5, 13.1, 0"}}},
+	{Name: "comment", Summary: "Leave a comment on this information beacon", Scope: Device, Tier: Safe,
+		Args: []Arg{{Name: "message", Required: true, Hint: "up to 2000 characters"}}},
+	{Name: "decommission", Summary: "Fly to an autofactory and break down (about 60% of materials back)", Scope: Device, Tier: Irreversible},
+	{Name: "replicate", Summary: "Copy this replicant into an empty matrix: a new replicant", Scope: Device, Tier: Irreversible,
+		Args: []Arg{{Name: "target", Kind: DeviceCode, Required: true, Hint: "empty matrix code"}}},
+	{Name: "change_owner", Summary: "Give this device to another replicant", Scope: Device, Tier: Irreversible,
+		Args: []Arg{{Name: "target", Required: true, Hint: "replicant code"}}},
+	{Name: "teleport", Summary: "Move your matrix to an empty one in another system (about 30 s offline)", Scope: Replicant, Tier: Irreversible,
+		Args: []Arg{{Name: "target", Required: true, Hint: "empty matrix or slingshot code"}}},
+	{Name: "transfer", Summary: "Move your matrix to an empty one at this location", Scope: Replicant, Tier: Irreversible,
+		Args: []Arg{{Name: "target", Required: true, Hint: "empty matrix code"}}},
+	{Name: "research", Summary: "Research a topic at this interface (once per account)", Scope: Device, Tier: Irreversible,
+		Path: "/v1/devices/{code}/research/{topic}", Types: []string{"replicant_interface"},
+		Args: []Arg{{Name: "topic", Required: true, Hint: "a topic from RESEARCH"}}},
+	{Name: "upload", Summary: "Upload one of your deployed devices here for analysis; it is destroyed", Scope: Device, Tier: Irreversible,
+		Path: "/v1/devices/{code}/upload", Types: []string{"replicant_interface"},
+		Args: []Arg{{Name: "device_code", Kind: DeviceCode, Required: true, Hint: "a device of yours deployed here"}}},
+	{Name: "retrieve", Summary: "Take this locker's loadout (once per account)", Scope: Device, Tier: Irreversible,
+		Path: "/v1/devices/{code}/retrieve", Types: []string{"equipment_locker"}},
+
 	{Name: "resolve", Summary: "Hand over the requirements and complete the event", Scope: Event, Tier: Costly},
 	{Name: "search", Summary: "Find and track a new resource site on this belt", Scope: Device, Tier: Safe},
 }
@@ -178,7 +216,7 @@ var Catalogue = []Command{
 func For(scope Scope, available []string) []Command {
 	var out []Command
 	for _, c := range Catalogue {
-		if c.Scope == scope && (scope != Device || available == nil || slices.Contains(available, c.Name)) && c.Patch == nil {
+		if c.Scope == scope && (scope != Device || available == nil || slices.Contains(available, c.Name)) && c.Patch == nil && c.Path == "" {
 			out = append(out, c)
 		}
 	}
@@ -192,7 +230,7 @@ func ForDevice(deviceType string, available []string) []Command {
 		return c.Directive != "" && !strings.Contains(deviceType, c.Controller)
 	})
 	for _, c := range Catalogue {
-		if c.Patch != nil && slices.Contains(c.Types, deviceType) {
+		if (c.Patch != nil || c.Path != "") && slices.Contains(c.Types, deviceType) {
 			out = append(out, c)
 		}
 	}
@@ -226,8 +264,16 @@ func (r Request) String() string {
 // Build validates args and returns the request for target, a replicant or device code.
 func (c Command) Build(target string, args map[string]string) (Request, error) {
 	body := map[string]any{}
+	path := c.Path
 	for _, a := range c.Args {
 		v := strings.TrimSpace(args[a.Name])
+		if hole := "{" + a.Name + "}"; strings.Contains(path, hole) {
+			if v == "" {
+				return Request{}, fmt.Errorf("%s is required", a.Name)
+			}
+			path = strings.ReplaceAll(path, hole, url.PathEscape(v))
+			continue
+		}
 		switch {
 		case v == "" && a.Required:
 			return Request{}, fmt.Errorf("%s is required", a.Name)
@@ -247,6 +293,9 @@ func (c Command) Build(target string, args map[string]string) (Request, error) {
 	}
 	if c.Directive != "" {
 		body["directive"] = c.Directive
+	}
+	if path != "" {
+		return Request{Method: cmp.Or(c.Method, http.MethodPost), Path: strings.ReplaceAll(path, "{code}", url.PathEscape(target)), Body: body}, nil
 	}
 	if c.Scope == Event {
 		loc, designation, ok := strings.Cut(target, "/")
@@ -277,6 +326,28 @@ func (a Arg) value(v string) (any, error) {
 		return v == "yes", nil
 	case DeviceList:
 		return strings.Fields(strings.ToUpper(strings.ReplaceAll(v, ",", " "))), nil
+	case DeviceCode:
+		return strings.ToUpper(v), nil
+	case Number:
+		n, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s must be a number, got %q", a.Name, v)
+		}
+		return n, nil
+	case Vector:
+		parts := strings.Split(v, ",")
+		out := make([]float64, 0, 3)
+		for _, p := range parts {
+			n, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+			if err != nil {
+				return nil, fmt.Errorf("write %s as \"x, y, z\", got %q", a.Name, v)
+			}
+			out = append(out, n)
+		}
+		if len(out) != 3 {
+			return nil, fmt.Errorf("write %s as \"x, y, z\", got %q", a.Name, v)
+		}
+		return out, nil
 	case ResourceNames:
 		names := strings.Fields(strings.ReplaceAll(v, ",", " "))
 		for _, n := range names {

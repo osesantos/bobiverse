@@ -28,13 +28,13 @@ func getIn(scope Scope, name string) Command {
 }
 
 func TestForFiltersByScopeAndServerList(t *testing.T) {
-	if got := names(For(Replicant, nil)); !slices.Equal(got, []string{"travel", "scan", "print"}) {
+	if got := names(For(Replicant, nil)); !slices.Equal(got, []string{"travel", "scan", "print", "teleport", "transfer"}) {
 		t.Fatalf("replicant commands = %v", got)
 	}
 	if got := names(For(Device, []string{"stow", "retarget", "detonate"})); !slices.Equal(got, []string{"stow", "retarget"}) {
 		t.Fatalf("device commands should be the catalogue ∩ available_commands, got %v", got)
 	}
-	if len(For(Device, nil)) != 35 || len(For(Device, []string{})) != 0 {
+	if len(For(Device, nil)) != 46 || len(For(Device, []string{})) != 0 {
 		t.Fatal("nil means unknown (offer all), empty means none")
 	}
 }
@@ -85,11 +85,18 @@ func TestPreviewOnlyForTravel(t *testing.T) {
 	}
 }
 
-func TestFirstSliceHasNoIrreversibleCommands(t *testing.T) {
+// The first slice had no irreversible commands. The Android roadmap (José, 2026-12-30) offers them behind the
+// typed-code confirm, so this pins exactly which ones are irreversible instead.
+func TestOnlyCommandsThatCannotBeUndoneAreIrreversible(t *testing.T) {
+	var got []string
 	for _, c := range Catalogue {
 		if c.Tier == Irreversible {
-			t.Fatalf("%s is irreversible; the first slice leaves those out", c.Name)
+			got = append(got, c.Name)
 		}
+	}
+	want := []string{"clear_queue", "rename", "decommission", "replicate", "change_owner", "teleport", "transfer", "research", "upload", "retrieve"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("irreversible = %v, want %v", got, want)
 	}
 }
 
@@ -308,4 +315,73 @@ func TestTaxiTagsASurgePlate(t *testing.T) {
 	if got := titles("surge_carrier"); slices.Contains(got, "taxi_on") {
 		t.Errorf("only plates run taxi, got %v", got)
 	}
+}
+
+func TestEndpointsFillTheirPathAndSendTheRestAsBody(t *testing.T) {
+	r, err := find(Device, "research").Build("IF01", map[string]string{"topic": "terraforming"})
+	if err != nil || r.Method != http.MethodPost || r.Path != "/v1/devices/IF01/research/terraforming" || len(r.Body) != 0 {
+		t.Fatalf("research = %+v %v", r, err)
+	}
+	r, _ = find(Device, "upload").Build("IF01", map[string]string{"device_code": "a1b2c3d4"})
+	if r.Path != "/v1/devices/IF01/upload" || r.Body["device_code"] != "A1B2C3D4" {
+		t.Fatalf("upload = %+v", r)
+	}
+	if _, err := find(Device, "research").Build("IF01", nil); err == nil {
+		t.Fatal("a path argument is required")
+	}
+	r, _ = find(Device, "retrieve").Build("LOCK1", nil)
+	if r.Path != "/v1/devices/LOCK1/retrieve" || r.Body["command"] != nil {
+		t.Fatalf("retrieve = %+v", r)
+	}
+}
+
+func TestEndpointsAreOfferedByTypeNotByAvailableCommands(t *testing.T) {
+	var got []string
+	for _, c := range ForDevice("replicant_interface", []string{}) {
+		got = append(got, c.Name)
+	}
+	if !slices.Equal(got, []string{"research", "upload"}) {
+		t.Fatalf("interface offers %v", got)
+	}
+	if slices.ContainsFunc(For(Device, nil), func(c Command) bool { return c.Path != "" }) {
+		t.Fatal("endpoints are not device commands")
+	}
+}
+
+func TestNumbersAndVectorsAreSentAsNumbers(t *testing.T) {
+	r, _ := find(Device, "enqueue_print").Build("AF01", map[string]string{"device_type": "mining_drone", "quantity": "3"})
+	if r.Body["quantity"] != 3.0 || r.Body["command"] != "enqueue_print" {
+		t.Fatalf("enqueue = %#v", r.Body)
+	}
+	r, err := find(Device, "triangulate").Build("OBS1", map[string]string{"signature": "a3f7", "target": "-372.5, 13.1, 0"})
+	if err != nil || fmt.Sprint(r.Body["target"]) != "[-372.5 13.1 0]" {
+		t.Fatalf("triangulate = %#v %v", r.Body, err)
+	}
+	if _, err := find(Device, "triangulate").Build("OBS1", map[string]string{"signature": "a", "target": "1, 2"}); err == nil {
+		t.Fatal("a vector needs three numbers")
+	}
+	if _, err := find(Device, "dequeue_print").Build("AF01", map[string]string{"index": "first"}); err == nil {
+		t.Fatal("an index must be a number")
+	}
+}
+
+func TestDestructiveCommandsNeedTheTypedCode(t *testing.T) {
+	for _, n := range []string{"decommission", "replicate", "change_owner", "upload", "retrieve", "research", "clear_queue", "rename"} {
+		if find(Device, n).Tier != Irreversible {
+			t.Errorf("%s should be irreversible", n)
+		}
+	}
+	for _, n := range []string{"teleport", "transfer"} {
+		if find(Replicant, n).Tier != Irreversible {
+			t.Errorf("%s should be irreversible", n)
+		}
+	}
+}
+
+func find(scope Scope, name string) Command {
+	i := slices.IndexFunc(Catalogue, func(c Command) bool { return c.Scope == scope && c.Name == name })
+	if i < 0 {
+		panic("no command " + name)
+	}
+	return Catalogue[i]
 }

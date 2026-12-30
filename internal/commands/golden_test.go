@@ -52,6 +52,8 @@ type exportCommand struct {
 	Controller  string         `json:"controller,omitempty"`
 	Patch       map[string]any `json:"patch,omitempty"` // the PATCH body of a settings change, offered on Types whatever available_commands says
 	Types       []string       `json:"types,omitempty"`
+	Method      string         `json:"method,omitempty"` // REST calls: method and path template ({code} and {arg})
+	Path        string         `json:"path,omitempty"`
 	Invalidates []string       `json:"invalidates"`
 	Args        []exportArg    `json:"args"`
 }
@@ -72,11 +74,12 @@ type exportExample struct {
 
 var (
 	scopeNames = []string{"replicant", "device", "event"}
-	kindNames  = []string{"text", "resource", "resource_list", "site", "device_code", "device_list", "resource_names", "ratios", "bool", "place"}
+	kindNames  = []string{"text", "resource", "resource_list", "site", "device_code", "device_list", "resource_names", "ratios", "bool", "place", "number", "vector"}
 	// samples fill every arg of an example with a valid value of its kind.
 	samples = map[ArgKind]string{
 		Text: "SOL-BELT-1", Place: "SOL-BELT-1", Resource: "carbon", ResourceList: "250 conductive, 100 silicates", Site: "SOL-4-SAL-1",
 		DeviceCode: "A1B2C3D4", DeviceList: "a1b2c3d4, E5F60718", ResourceNames: "carbon, rares", Ratios: "0.5 structural, 0.25 conductive", Bool: "yes",
+		Number: "3", Vector: "-372.5, 13.1, 0",
 	}
 )
 
@@ -85,7 +88,7 @@ func export() map[string]any {
 	var examples []exportExample
 	for i, c := range Catalogue {
 		ec := exportCommand{Name: c.Name, Title: c.Title(), Summary: c.Summary, Scope: scopeNames[c.Scope], Tier: c.Tier.String(), Preview: c.Preview,
-			Directive: c.Directive, Controller: c.Controller, Patch: c.Patch, Types: c.Types, Invalidates: c.Invalidates("{replicant}"), Args: []exportArg{}}
+			Directive: c.Directive, Controller: c.Controller, Patch: c.Patch, Types: c.Types, Method: c.Method, Path: c.Path, Invalidates: c.Invalidates("{replicant}"), Args: []exportArg{}}
 		args := map[string]string{}
 		for _, a := range c.Args {
 			ec.Args = append(ec.Args, exportArg{Name: a.Name, Kind: kindNames[a.Kind], Required: a.Required, Hint: a.Hint, Key: a.Key, Choices: a.Choices})
