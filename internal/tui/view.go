@@ -123,7 +123,7 @@ func (m *Model) footer() string {
 	case m.cmdp != nil, m.devp != nil, m.evp != nil:
 		hints = [][2]string{{"esc", "close"}}
 	case m.tab == tabStarmap && m.sysv != nil:
-		hints = [][2]string{{"←/→", "body"}, {"enter", "events here"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-6", "station"}}
+		hints = [][2]string{{"j/k", "body"}, {"enter", "events here"}, {"a", "travel here"}, {"r", "refresh"}, {"esc", "back to starmap"}, {"1-6", "station"}}
 	case m.tab == tabStarmap:
 		hints = append(hints, [2]string{"enter", "open system"})
 	case m.tab == tabBlueprints:

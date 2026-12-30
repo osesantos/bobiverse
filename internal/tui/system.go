@@ -136,9 +136,9 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 	switch k {
 	case "esc":
 		m.sysv = nil
-	case "left", "h", "k", "up":
+	case "k", "up":
 		v.body = clamp(v.body-1, len(v.sys.Bodies))
-	case "right", "l", "j", "down":
+	case "j", "down":
 		v.body = clamp(v.body+1, len(v.sys.Bodies))
 	case "enter":
 		return m.openEvents()
@@ -154,7 +154,7 @@ func (m *Model) updateSystem(k string) tea.Cmd {
 		return m.readSystem()
 	case "a":
 		return m.systemCommands()
-	case "tab", "shift+tab", "q", "ctrl+c":
+	case "tab", "shift+tab", "left", "right", "h", "l", "q", "ctrl+c":
 		return m.updateKeys(k)
 	}
 	return nil
