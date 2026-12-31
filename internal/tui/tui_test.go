@@ -2189,8 +2189,24 @@ func TestReplicantTravelStepsThroughSystemsNearestFirst(t *testing.T) {
 	}
 }
 
+func TestLagrangeStepperOffersTheBodysSalvageSites(t *testing.T) {
+	sys := game.System{Star: "SOL", Bodies: []game.Body{{Designation: "SOL-4", Kind: game.Planet, SalvageSites: []string{"SOL-4-SAL-1", "SOL-4-SAL-2"}}}}
+	places, _, planets, sal := systemPlaces(sys, "")
+	pp := newPlacePick(commands.Arg{Name: "destination", Kind: commands.Place}, "SOL", "")
+	pp.useLocations(places, planets, sal)
+	var got []string
+	for range 8 {
+		pp.lag = step(pp.points(), pp.lag, 1)
+		got = append(got, pp.value())
+	}
+	want := []string{"SOL-4-L5", "SOL-4-L1", "SOL-4-L2", "SOL-4-L3", "SOL-4-SAL-1", "SOL-4-SAL-2", "SOL-4", "SOL-4-L4"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("→ through the points = %v, want %v", got, want)
+	}
+}
+
 func TestSplitPlace(t *testing.T) {
-	for in, want := range map[string][2]string{"SOL-3-L4": {"SOL-3", "L4"}, "SOL-BELT-1": {"SOL-BELT-1", ""}, "SOL-L9": {"SOL-L9", ""}} {
+	for in, want := range map[string][2]string{"SOL-3-L4": {"SOL-3", "L4"}, "SOL-BELT-1": {"SOL-BELT-1", ""}, "SOL-L9": {"SOL-L9", ""}, "SOL-4-SAL-2": {"SOL-4", "SAL-2"}} {
 		if a, b := splitPlace(in); a != want[0] || b != want[1] {
 			t.Errorf("splitPlace(%q) = %q %q", in, a, b)
 		}
@@ -2404,7 +2420,7 @@ func TestMidSurgeRouteStartsFromTheOrigin(t *testing.T) {
 
 func TestRenameNamesThePlanetNotALagrangePoint(t *testing.T) {
 	pp := newPlacePick(commands.Catalogue[slices.IndexFunc(commands.Catalogue, func(c commands.Command) bool { return c.Name == "rename" })].Args[0], "SOL", "")
-	pp.useLocations([]string{"SOL-3"}, map[string]bool{"SOL-3": true})
+	pp.useLocations([]string{"SOL-3"}, map[string]bool{"SOL-3": true}, nil)
 	if pp.value() != "SOL-3" || slices.Contains(pp.rows(), "lagrange") {
 		t.Fatalf("rename should send the planet itself, got %q %v", pp.value(), pp.rows())
 	}

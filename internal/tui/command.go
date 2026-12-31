@@ -504,10 +504,11 @@ func (m *Model) sitesLoaded(msg cmdSitesMsg) {
 }
 
 // systemPlaces lists where a device can go in sys, outwards from the star, with a label for each, and which are
-// planets. An entry point on a planet's Lagrange point is named on that planet instead of listed apart.
-func systemPlaces(sys game.System, here string) ([]string, map[string]string, map[string]bool) {
+// planets, and each body's salvage sites as points on it ("SAL-1"). An entry point on a planet's Lagrange point is
+// named on that planet instead of listed apart.
+func systemPlaces(sys game.System, here string) ([]string, map[string]string, map[string]bool, map[string][]string) {
 	var places []string
-	labels, planets := map[string]string{}, map[string]bool{}
+	labels, planets, sal := map[string]string{}, map[string]bool{}, map[string][]string{}
 	add := func(code, label string) {
 		if code != "" && !slices.Contains(places, code) {
 			if code == here {
@@ -530,18 +531,25 @@ func systemPlaces(sys game.System, here string) ([]string, map[string]string, ma
 		}
 		add(b.Designation, label)
 		planets[b.Designation] = b.Kind == game.Planet
+		for _, site := range b.SalvageSites {
+			if pt, ok := strings.CutPrefix(site, b.Designation+"-"); ok {
+				sal[b.Designation] = append(sal[b.Designation], pt)
+			}
+		}
 	}
-	return places, labels, planets
+	return places, labels, planets, sal
 }
 
 // placePick is a place arg as steppers: the system (galaxy args only), a location in it, and the Lagrange
-// point when the location is a planet. The value sent is "LOCATION" or "LOCATION-L4".
+// point or salvage site when the location is a planet or has salvage. The value sent is "LOCATION", "LOCATION-L4"
+// or "LOCATION-SAL-1".
 type placePick struct {
 	galaxy, lagrange bool
 	systems          []string
 	system           string
 	locations        []string
 	planets          map[string]bool
+	sal              map[string][]string // salvage sites per location, as points such as "SAL-1"
 	loc, lag         string
 	row              int // the focused stepper, an index into rows()
 	loading          bool
@@ -550,8 +558,12 @@ type placePick struct {
 // lagranges is the Lagrange stepper's order: L4 first, the planet itself last.
 var lagranges = []string{"L4", "L5", "L1", "L2", "L3", ""}
 
-// splitPlace splits "SOL-3-L4" into "SOL-3" and "L4"; a place with no Lagrange point keeps "".
+// splitPlace splits "SOL-3-L4" into "SOL-3" and "L4" (and "SOL-4-SAL-1" into "SOL-4" and "SAL-1"); a place with no
+// point keeps "".
 func splitPlace(v string) (string, string) {
+	if i := strings.LastIndex(v, "-SAL-"); i > 0 {
+		return v[:i], v[i+1:]
+	}
 	if i := strings.LastIndex(v, "-L"); i > 0 && len(v) == i+3 && v[i+2] >= '1' && v[i+2] <= '5' {
 		return v[:i], v[i+1:]
 	}
@@ -578,7 +590,14 @@ func newPlacePick(a commands.Arg, star, prefill string) *placePick {
 	return pp
 }
 
-func (pp *placePick) onPlanet() bool { return pp.lagrange && pp.planets[pp.loc] }
+func (pp *placePick) onPlanet() bool {
+	return pp.lagrange && (pp.planets[pp.loc] || len(pp.sal[pp.loc]) > 0)
+}
+
+// points is the lagrange stepper's values at the location: L4…L3, its salvage sites, then the body itself.
+func (pp *placePick) points() []string {
+	return slices.Concat(lagranges[:len(lagranges)-1], pp.sal[pp.loc], []string{""})
+}
 
 func (pp *placePick) value() string {
 	if pp.onPlanet() && pp.lag != "" {
@@ -602,8 +621,8 @@ func (pp *placePick) rows() []string {
 
 // useLocations takes a system's locations, keeping a chosen location (such as one picked on SYSTEM) or else
 // landing on the first one at L4.
-func (pp *placePick) useLocations(places []string, planets map[string]bool) {
-	pp.loading, pp.planets = false, planets
+func (pp *placePick) useLocations(places []string, planets map[string]bool, sal map[string][]string) {
+	pp.loading, pp.planets, pp.sal = false, planets, sal
 	if len(places) == 0 {
 		places = []string{pp.system}
 	}
@@ -622,6 +641,7 @@ type cmdPlaceMsg struct {
 	places  []string
 	labels  map[string]string
 	planets map[string]bool
+	sal     map[string][]string
 }
 
 // setupPlaces gives each place arg its steppers, starting in the current system (or a prefilled one's), and
@@ -670,7 +690,7 @@ func (m *Model) loadPlace(i int) tea.Cmd {
 	pp := p.places[i]
 	src, ok := m.feed.(SystemSource)
 	if !ok {
-		pp.useLocations(nil, nil)
+		pp.useLocations(nil, nil, nil)
 		return nil
 	}
 	pp.loading, p.loadingSites = true, true
@@ -679,8 +699,8 @@ func (m *Model) loadPlace(i int) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 		defer cancel()
 		sys, _ := src.System(ctx, star)
-		places, labels, planets := systemPlaces(sys, here)
-		return cmdPlaceMsg{arg: i, system: star, places: places, labels: labels, planets: planets}
+		places, labels, planets, sal := systemPlaces(sys, here)
+		return cmdPlaceMsg{arg: i, system: star, places: places, labels: labels, planets: planets, sal: sal}
 	}
 }
 
@@ -704,7 +724,7 @@ func (m *Model) placeLoaded(msg cmdPlaceMsg) {
 	if len(msg.places) == 0 {
 		p.unitLabels[msg.system] = "the star · not scanned"
 	}
-	pp.useLocations(msg.places, msg.planets)
+	pp.useLocations(msg.places, msg.planets, msg.sal)
 }
 
 // updatePlace handles a key on a place arg's steppers: ↑/↓ between them, ←/→ through the values. A new
@@ -729,7 +749,7 @@ func (m *Model) updatePlace(pp *placePick, i int, k string) (bool, tea.Cmd) {
 			pp.lag = "L4"
 		}
 	default:
-		pp.lag = step(lagranges, pp.lag, d)
+		pp.lag = step(pp.points(), pp.lag, d)
 	}
 	return true, nil
 }
@@ -748,7 +768,7 @@ func (p *cmdPopup) placeLines(label string, pp *placePick, focused bool) []strin
 		case "system":
 			v, note = pp.system, p.unitLabels["star:"+pp.system]
 		case "lagrange":
-			v, note = cmp.Or(pp.lag, "—"), notes[pp.lag]
+			v, note = cmp.Or(pp.lag, "—"), cmp.Or(notes[pp.lag], "salvage site")
 		}
 		cursor := "  "
 		if focused && j == clamp(pp.row, len(pp.rows())) {
