@@ -99,7 +99,7 @@ var terraformers = []string{"orbital_mirror", "thermal_lance", "orbital_shade", 
 
 var (
 	recallArg   = Arg{Name: "recall", Kind: Bool, Key: cfg("recall"), Choices: []string{"yes", "no"}}
-	priorityArg = Arg{Name: "priority", Kind: ResourceNames, Key: cfg("priority"), Hint: "carbon, rares · blank: none"}
+	priorityArg = Arg{Name: "priority", Kind: ResourceNames, Key: cfg("priority"), Hint: "carbon, rares · blank: all"}
 )
 
 func setDirective(controller, directive, summary string, args ...Arg) Command {
@@ -340,7 +340,7 @@ func (c Command) Build(target string, args map[string]string) (Request, error) {
 		case v == "" && a.Required:
 			return Request{}, fmt.Errorf("%s is required", a.Name)
 		case v == "" && a.Kind == ResourceNames:
-			put(body, cmp.Or(a.Key, a.Name), []string{}) // the docs send an empty priority list
+			put(body, cmp.Or(a.Key, a.Name), slices.Clone(Resources)) // blank means every resource
 			continue
 		case v == "":
 			continue
