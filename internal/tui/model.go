@@ -228,6 +228,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.commandResult(msg)
 	case cmdSitesMsg:
 		m.sitesLoaded(msg)
+	case cmdPlaceMsg:
+		m.placeLoaded(msg)
 	case flushReadsMsg:
 		return m, m.flushReads()
 	case markedReadMsg:
@@ -474,18 +476,23 @@ type starRow struct {
 
 // starList is every known star, nearest first from the selected replicant's star (or the first visited one).
 func (m *Model) starList() []starRow {
-	var from game.Star
 	ref := ""
 	if r, ok := m.selected(); ok {
 		ref = cmp.Or(r.Star, r.From)
 	}
-	for _, st := range m.snap.Stars {
+	return starsFrom(m.snap.Stars, ref)
+}
+
+// starsFrom is every star, nearest first from ref (or the first visited star when ref is unknown).
+func starsFrom(stars []game.Star, ref string) []starRow {
+	var from game.Star
+	for _, st := range stars {
 		if st.Designation == ref || ref == "" && st.Visited {
 			from, ref = st, st.Designation
 		}
 	}
-	out := make([]starRow, len(m.snap.Stars))
-	for i, st := range m.snap.Stars {
+	out := make([]starRow, len(stars))
+	for i, st := range stars {
 		out[i] = starRow{st, math.Hypot(st.LX-from.LX, st.LY-from.LY)}
 	}
 	slices.SortStableFunc(out, func(a, b starRow) int {

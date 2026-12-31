@@ -111,7 +111,7 @@ func drain(m *Model, cmd tea.Cmd) {
 			return
 		}
 		switch msg.(type) {
-		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, cmdSitesMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg, locationEventsMsg:
+		case accountRequestedMsg, accountVerifiedMsg, keyPastedMsg, tokenCheckedMsg, markedReadMsg, cmdPreviewMsg, cmdSentMsg, cmdSitesMsg, cmdPlaceMsg, systemLoadedMsg, deviceLogsMsg, locationLoadedMsg, locationEventsMsg:
 			_, cmd = m.Update(msg)
 		default:
 			return
@@ -979,7 +979,7 @@ func TestCostlyTravelRunsDryRunFirst(t *testing.T) {
 	send(m, "2", "a")
 	typeText(m, "tra")
 	send(m, "enter")
-	typeText(m, "SOL-BELT-1")
+	dest := m.cmdp.args()["destination"]
 	send(m, "enter")
 	p := stub(m).posts
 	if len(p) != 1 || p[0].body["dry_run"] != true || p[0].path != "/v1/replicants/57F0F6C8/travel" {
@@ -990,7 +990,7 @@ func TestCostlyTravelRunsDryRunFirst(t *testing.T) {
 	}
 	send(m, "y")
 	p = stub(m).posts
-	if len(p) != 2 || p[1].body["dry_run"] != nil || p[1].body["destination"] != "SOL-BELT-1" {
+	if len(p) != 2 || p[1].body["dry_run"] != nil || p[1].body["destination"] != dest {
 		t.Fatalf("y should send the real travel without dry_run, posts = %+v", p)
 	}
 }
@@ -2113,8 +2113,8 @@ func TestSetDirectiveFromTheMenu(t *testing.T) {
 		send(m, string(r))
 	}
 	send(m, "enter", "right")
-	place := m.cmdp.places[1]
-	send(m, "down", "right", "enter")
+	place := m.cmdp.args()["location"]
+	send(m, "tab", "right", "enter")
 	if !strings.Contains(screen(m), `"directive": "gather_salvage"`) {
 		t.Fatalf("review should show the directive:\n%s", screen(m))
 	}
@@ -2125,22 +2125,75 @@ func TestSetDirectiveFromTheMenu(t *testing.T) {
 	}
 }
 
-func TestDeviceTravelOffersTheSystemsLocations(t *testing.T) {
+func deviceTravel(t *testing.T) *Model {
 	m, _ := commandModel(t)
 	r := m.snap.Replicants[0]
 	send(m, "2", "enter")
 	m.devSel = slices.IndexFunc(r.Devices, func(d game.Device) bool { return d.Code == "B0C1E5A2" })
 	send(m, "a", "t", "r", "a", "v", "enter")
-	if len(m.cmdp.places) < 3 {
-		t.Fatalf("travel should list the system's locations, got %v", m.cmdp.places)
+	return m
+}
+
+func TestDeviceTravelStepsLocationAndLagrangeInTheSystem(t *testing.T) {
+	m := deviceTravel(t)
+	pp := m.cmdp.places[0]
+	if pp == nil || len(pp.locations) < 3 || pp.galaxy {
+		t.Fatalf("travel should step through the system's locations, got %+v", pp)
 	}
 	out := screen(m)
-	if !strings.Contains(out, "◂ "+m.cmdp.places[0]) || !strings.Contains(out, "entry point") {
-		t.Fatalf("the destination should be a labelled choice:\n%s", out)
+	if strings.Contains(out, "system:") || !strings.Contains(out, "location:") {
+		t.Fatalf("a system travel shows location, not system:\n%s", out)
 	}
-	send(m, "right")
-	if got := m.cmdp.args()["destination"]; got != m.cmdp.places[1] {
-		t.Fatalf("→ should pick the next location, got %q", got)
+	planet := ""
+	for _, l := range pp.locations {
+		if pp.planets[l] {
+			planet = l
+			break
+		}
+	}
+	for m.cmdp.places[0].loc != planet {
+		send(m, "right")
+	}
+	if got := m.cmdp.args()["destination"]; got != planet+"-L4" {
+		t.Fatalf("a planet should default to its L4, got %q", got)
+	}
+	if !strings.Contains(screen(m), "lagrange:") {
+		t.Fatalf("a planet shows the lagrange stepper:\n%s", screen(m))
+	}
+	send(m, "down", "right")
+	if got := m.cmdp.args()["destination"]; got != planet+"-L5" {
+		t.Fatalf("→ on lagrange should pick L5, got %q", got)
+	}
+	send(m, "left", "left")
+	if got := m.cmdp.args()["destination"]; got != planet {
+		t.Fatalf("← past L4 should pick the planet itself, got %q", got)
+	}
+}
+
+func TestReplicantTravelStepsThroughSystemsNearestFirst(t *testing.T) {
+	m, _ := commandModel(t)
+	send(m, "2", "a", "t", "r", "a", "v", "enter")
+	pp := m.cmdp.places[0]
+	r := m.snap.Replicants[0]
+	if pp == nil || !pp.galaxy || pp.system != r.Star || pp.systems[0] != r.Star {
+		t.Fatalf("replicant travel should start in the current system, got %+v", pp)
+	}
+	if !strings.Contains(screen(m), "system:") {
+		t.Fatalf("a galaxy travel shows the system stepper:\n%s", screen(m))
+	}
+	if len(pp.systems) > 1 {
+		send(m, "right")
+		if pp.system != pp.systems[1] || !strings.HasPrefix(m.cmdp.args()["destination"], pp.systems[1]) {
+			t.Fatalf("→ on system should move to the next star, got %s / %q", pp.system, m.cmdp.args()["destination"])
+		}
+	}
+}
+
+func TestSplitPlace(t *testing.T) {
+	for in, want := range map[string][2]string{"SOL-3-L4": {"SOL-3", "L4"}, "SOL-BELT-1": {"SOL-BELT-1", ""}, "SOL-L9": {"SOL-L9", ""}} {
+		if a, b := splitPlace(in); a != want[0] || b != want[1] {
+			t.Errorf("splitPlace(%q) = %q %q", in, a, b)
+		}
 	}
 }
 
@@ -2346,5 +2399,13 @@ func TestMidSurgeRouteStartsFromTheOrigin(t *testing.T) {
 	out := ansi.Strip(screen(m))
 	if strings.Count(out, "▲") == 0 || !strings.Contains(out, "1.3 ly") || !strings.Contains(out, "Bob-1 → KENUEL") {
 		t.Fatalf("mid-surge, the route and distances should start from the origin:\n%s", out)
+	}
+}
+
+func TestRenameNamesThePlanetNotALagrangePoint(t *testing.T) {
+	pp := newPlacePick(commands.Catalogue[slices.IndexFunc(commands.Catalogue, func(c commands.Command) bool { return c.Name == "rename" })].Args[0], "SOL", "")
+	pp.useLocations([]string{"SOL-3"}, map[string]bool{"SOL-3": true})
+	if pp.value() != "SOL-3" || slices.Contains(pp.rows(), "lagrange") {
+		t.Fatalf("rename should send the planet itself, got %q %v", pp.value(), pp.rows())
 	}
 }

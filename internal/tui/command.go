@@ -37,19 +37,19 @@ type cmdPopup struct {
 	location      string   // where the device stands, for site choices
 	sites         []string // salvage and resource sites known at location; empty keeps Site args as free text
 	loadingSites  bool
-	checks        []game.Device     // adopt/release: the devices to tick
-	ticked        map[string]bool   // the ticked device codes
-	places        []string          // locations in the system, for Place args
-	units         []string          // your other devices in the system, most damaged first, for DeviceCode args
-	unitLabels    map[string]string // device type and condition, by code
-	here          []string          // units at the device's own location, for attach
-	stock         map[string]int    // collect_resources: stock where the device stands; nil keeps the text field
-	load          map[string]int    // collect_resources: the amount chosen per resource
-	free          int               // free cargo, or -1 when the hold has no known capacity
-	row           int               // the focused resource row
-	typed         bool              // digits extend the amount until the row changes
-	prefill       map[string]string // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
-	offset        int               // first visible line when the popup scrolls
+	checks        []game.Device      // adopt/release: the devices to tick
+	ticked        map[string]bool    // the ticked device codes
+	places        map[int]*placePick // place args as system / location / lagrange steppers, by arg index
+	units         []string           // your other devices in the system, most damaged first, for DeviceCode args
+	unitLabels    map[string]string  // device type and condition, by code
+	here          []string           // units at the device's own location, for attach
+	stock         map[string]int     // collect_resources: stock where the device stands; nil keeps the text field
+	load          map[string]int     // collect_resources: the amount chosen per resource
+	free          int                // free cargo, or -1 when the hold has no known capacity
+	row           int                // the focused resource row
+	typed         bool               // digits extend the amount until the row changes
+	prefill       map[string]string  // arg values chosen elsewhere, such as a travel destination from the SYSTEM view
+	offset        int                // first visible line when the popup scrolls
 	entries       []cmdEntry
 	heading       string // replaces the "Target" line when entries have their own targets
 	filter        string
@@ -189,7 +189,7 @@ func (p *cmdPopup) choose(c commands.Command) tea.Cmd {
 func (p *cmdPopup) focusArg() tea.Cmd {
 	var cmd tea.Cmd
 	for i := range p.inputs {
-		if i == p.focus && p.options(i) == nil && !p.rowsAt(i) && !p.checklistAt(i) {
+		if i == p.focus && p.options(i) == nil && !p.rowsAt(i) && !p.checklistAt(i) && p.places[i] == nil {
 			cmd = p.inputs[i].Focus()
 		} else {
 			p.inputs[i].Blur()
@@ -209,8 +209,6 @@ func (p *cmdPopup) options(i int) []string {
 		return p.here // nil when nothing else is here, so the code is typed
 	case k == commands.DeviceCode && len(p.units) > 0:
 		return p.units
-	case k == commands.Place && len(p.places) > 0:
-		return p.places
 	case len(p.cmd.Args[i].Choices) > 0:
 		return p.cmd.Args[i].Choices
 	}
@@ -451,8 +449,6 @@ func (p *cmdPopup) updateRows(k string) bool {
 type cmdSitesMsg struct {
 	location string
 	sites    []string
-	places   []string
-	labels   map[string]string
 }
 
 // loadSites offers Site args the salvage sites the system lists at the device's location, then the location's
@@ -463,7 +459,7 @@ func (m *Model) loadSites() tea.Cmd {
 	has := func(k commands.ArgKind) bool {
 		return slices.ContainsFunc(p.cmd.Args, func(a commands.Arg) bool { return a.Kind == k })
 	}
-	if !ok || p == nil || !(has(commands.Site) && p.location != "" || has(commands.Place) && p.star != "") {
+	if !ok || p == nil || !has(commands.Site) || p.location == "" {
 		return nil
 	}
 	star, loc := p.star, p.location
@@ -476,15 +472,14 @@ func (m *Model) loadSites() tea.Cmd {
 		if i := slices.IndexFunc(sys.Bodies, func(b game.Body) bool { return b.Designation == loc }); i >= 0 {
 			sites = sys.Bodies[i].SalvageSites
 		}
-		places, labels := systemPlaces(sys, loc)
-		if ls, ok := src.(LocationSource); ok && loc != "" && has(commands.Site) {
+		if ls, ok := src.(LocationSource); ok {
 			l, _ := ls.Location(ctx, loc)
 			sites = slices.Clone(sites)
 			for _, s := range l.Sites {
 				sites = append(sites, s.Code)
 			}
 		}
-		return cmdSitesMsg{location: loc, sites: sites, places: places, labels: labels}
+		return cmdSitesMsg{location: loc, sites: sites}
 	}
 }
 
@@ -496,15 +491,15 @@ func (m *Model) sitesLoaded(msg cmdSitesMsg) {
 	p.loadingSites = false
 	if p.stage == stageForm && p.location == msg.location {
 		p.sites = msg.sites
-		p.usePlaces(msg.places, msg.labels)
 		_ = p.focusArg()
 	}
 }
 
-// systemPlaces lists where a device can go in sys, outwards from the star, with a label for each.
-func systemPlaces(sys game.System, here string) ([]string, map[string]string) {
+// systemPlaces lists where a device can go in sys, outwards from the star, with a label for each, and which are
+// planets. An entry point on a planet's Lagrange point is named on that planet instead of listed apart.
+func systemPlaces(sys game.System, here string) ([]string, map[string]string, map[string]bool) {
 	var places []string
-	labels := map[string]string{}
+	labels, planets := map[string]string{}, map[string]bool{}
 	add := func(code, label string) {
 		if code != "" && !slices.Contains(places, code) {
 			if code == here {
@@ -513,43 +508,253 @@ func systemPlaces(sys game.System, here string) ([]string, map[string]string) {
 			places, labels[code] = append(places, code), label
 		}
 	}
-	add(sys.EntryPoint, "entry point")
+	entry, entryLag := splitPlace(sys.EntryPoint)
+	if !slices.ContainsFunc(sys.Bodies, func(b game.Body) bool { return b.Designation == entry }) {
+		add(sys.EntryPoint, "entry point")
+	}
 	for _, b := range sys.Bodies {
 		label := cmp.Or(b.Type, string(b.Kind))
 		if b.AU > 0 {
 			label += fmt.Sprintf(" · %.2f AU", b.AU)
 		}
+		if b.Designation == entry {
+			label += strings.TrimSuffix(" · entry point at "+entryLag, " at ")
+		}
 		add(b.Designation, label)
+		planets[b.Designation] = b.Kind == game.Planet
 	}
-	return places, labels
+	return places, labels, planets
 }
 
-// usePlaces turns Place args into choices, keeping a prefilled destination (such as one picked on SYSTEM) selected.
-func (p *cmdPopup) usePlaces(places []string, labels map[string]string) {
+// placePick is a place arg as steppers: the system (galaxy args only), a location in it, and the Lagrange
+// point when the location is a planet. The value sent is "LOCATION" or "LOCATION-L4".
+type placePick struct {
+	galaxy, lagrange bool
+	systems          []string
+	system           string
+	locations        []string
+	planets          map[string]bool
+	loc, lag         string
+	row              int // the focused stepper, an index into rows()
+	loading          bool
+}
+
+// lagranges is the Lagrange stepper's order: L4 first, the planet itself last.
+var lagranges = []string{"L4", "L5", "L1", "L2", "L3", ""}
+
+// splitPlace splits "SOL-3-L4" into "SOL-3" and "L4"; a place with no Lagrange point keeps "".
+func splitPlace(v string) (string, string) {
+	if i := strings.LastIndex(v, "-L"); i > 0 && len(v) == i+3 && v[i+2] >= '1' && v[i+2] <= '5' {
+		return v[:i], v[i+1:]
+	}
+	return v, ""
+}
+
+// step returns the item d steps from cur, wrapping around.
+func step[T comparable](xs []T, cur T, d int) T {
+	if len(xs) == 0 {
+		return cur
+	}
+	return xs[((max(slices.Index(xs, cur), 0)+d)%len(xs)+len(xs))%len(xs)]
+}
+
+// isPlaceArg reports whether arg a is picked with steppers: a Place, or a galaxy-wide travel or ferry route.
+func isPlaceArg(a commands.Arg) bool {
+	return a.Kind == commands.Place || a.Kind == commands.Text && slices.Contains([]string{"destination", "collect", "deliver"}, a.Name)
+}
+
+// newPlacePick starts a place arg in star; rename names a body, so it never takes a Lagrange point.
+func newPlacePick(a commands.Arg, star, prefill string) *placePick {
+	pp := &placePick{galaxy: a.Kind != commands.Place, lagrange: a.Name != "designation", system: star}
+	pp.loc, pp.lag = splitPlace(prefill)
+	return pp
+}
+
+func (pp *placePick) onPlanet() bool { return pp.lagrange && pp.planets[pp.loc] }
+
+func (pp *placePick) value() string {
+	if pp.onPlanet() && pp.lag != "" {
+		return pp.loc + "-" + pp.lag
+	}
+	return pp.loc
+}
+
+// rows lists the steppers shown: "system" for galaxy args, "location", and "lagrange" on a planet.
+func (pp *placePick) rows() []string {
+	var out []string
+	if pp.galaxy {
+		out = append(out, "system")
+	}
+	out = append(out, "location")
+	if pp.onPlanet() {
+		out = append(out, "lagrange")
+	}
+	return out
+}
+
+// useLocations takes a system's locations, keeping a chosen location (such as one picked on SYSTEM) or else
+// landing on the first one at L4.
+func (pp *placePick) useLocations(places []string, planets map[string]bool) {
+	pp.loading, pp.planets = false, planets
 	if len(places) == 0 {
+		places = []string{pp.system}
+	}
+	if pp.loc != "" && !slices.Contains(places, pp.loc) {
+		places = append([]string{pp.loc}, places...)
+	}
+	pp.locations = places
+	if pp.loc == "" {
+		pp.loc, pp.lag = places[0], "L4"
+	}
+}
+
+type cmdPlaceMsg struct {
+	arg     int
+	system  string
+	places  []string
+	labels  map[string]string
+	planets map[string]bool
+}
+
+// setupPlaces gives each place arg its steppers, starting in the current system (or a prefilled one's), and
+// reads the systems' locations.
+func (m *Model) setupPlaces() tea.Cmd {
+	p := m.cmdp
+	if p == nil {
+		return nil
+	}
+	p.places = map[int]*placePick{}
+	var cmds []tea.Cmd
+	for i, a := range p.cmd.Args {
+		if !isPlaceArg(a) {
+			continue
+		}
+		pp := newPlacePick(a, p.star, p.prefill[a.Name])
+		if pp.galaxy {
+			if p.unitLabels == nil {
+				p.unitLabels = map[string]string{}
+			}
+			for _, st := range starsFrom(m.snap.Stars, p.star) {
+				pp.systems = append(pp.systems, st.Designation)
+				p.unitLabels["star:"+st.Designation] = cmp.Or(map[bool]string{true: "here"}[st.Designation == p.star], fmt.Sprintf("%.1f ly", st.dist))
+			}
+			pp.system = cmp.Or(m.destStar(game.Replicant{Destination: pp.loc}), p.star, slices.Concat(pp.systems, []string{""})[0])
+		}
+		if pp.system == "" {
+			continue // no star known: the arg stays typed
+		}
+		if !slices.Contains(pp.systems, pp.system) {
+			pp.systems = append([]string{pp.system}, pp.systems...)
+		}
+		p.places[i] = pp
+		cmds = append(cmds, m.loadPlace(i))
+	}
+	_ = p.focusArg()
+	return tea.Batch(cmds...)
+}
+
+// loadPlace reads the locations of place arg i's system through the cache.
+func (m *Model) loadPlace(i int) tea.Cmd {
+	p := m.cmdp
+	pp := p.places[i]
+	src, ok := m.feed.(SystemSource)
+	if !ok {
+		pp.useLocations(nil, nil)
+		return nil
+	}
+	pp.loading, p.loadingSites = true, true
+	star, here := pp.system, p.location
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
+		defer cancel()
+		sys, _ := src.System(ctx, star)
+		places, labels, planets := systemPlaces(sys, here)
+		return cmdPlaceMsg{arg: i, system: star, places: places, labels: labels, planets: planets}
+	}
+}
+
+func (m *Model) placeLoaded(msg cmdPlaceMsg) {
+	p := m.cmdp
+	if p == nil {
+		return
+	}
+	pp := p.places[msg.arg]
+	if pp != nil && pp.system == msg.system {
+		pp.loading = false
+	}
+	p.loadingSites = slices.ContainsFunc(slices.Collect(maps.Values(p.places)), func(x *placePick) bool { return x.loading })
+	if pp == nil || pp.system != msg.system {
 		return
 	}
 	if p.unitLabels == nil {
 		p.unitLabels = map[string]string{}
 	}
-	maps.Copy(p.unitLabels, labels)
-	for i, a := range p.cmd.Args {
-		if a.Kind != commands.Place {
-			continue
-		}
-		v := strings.TrimSpace(p.inputs[i].Value())
-		if v != "" && !slices.Contains(places, v) {
-			places = append([]string{v}, places...)
-		}
-		p.places = places
-		p.choice[i] = max(slices.Index(places, v), 0)
+	maps.Copy(p.unitLabels, msg.labels)
+	if len(msg.places) == 0 {
+		p.unitLabels[msg.system] = "the star · not scanned"
 	}
+	pp.useLocations(msg.places, msg.planets)
+}
+
+// updatePlace handles a key on a place arg's steppers: ↑/↓ between them, ←/→ through the values. A new
+// system reads its locations and lands on the first one at L4.
+func (m *Model) updatePlace(pp *placePick, i int, k string) (bool, tea.Cmd) {
+	rows := pp.rows()
+	pp.row = clamp(pp.row, len(rows))
+	d := map[string]int{"left": -1, "h": -1, "right": 1, "l": 1, "space": 1}[k]
+	switch {
+	case (k == "down" || k == "j") && pp.row < len(rows)-1:
+		pp.row++
+	case (k == "up" || k == "k") && pp.row > 0:
+		pp.row--
+	case d == 0 || pp.loading:
+		return d != 0, nil
+	case rows[pp.row] == "system":
+		pp.system, pp.loc, pp.lag, pp.locations = step(pp.systems, pp.system, d), "", "", nil
+		return true, m.loadPlace(i)
+	case rows[pp.row] == "location":
+		pp.loc = step(pp.locations, pp.loc, d)
+		if pp.lag == "" {
+			pp.lag = "L4"
+		}
+	default:
+		pp.lag = step(lagranges, pp.lag, d)
+	}
+	return true, nil
+}
+
+// placeLines draws a place arg's steppers, one per row.
+func (p *cmdPopup) placeLines(label string, pp *placePick, focused bool) []string {
+	if pp.loading {
+		return []string{label + sInfo.Render("◐ reading locations…")}
+	}
+	notes := map[string]string{"L4": "stable, ahead of the planet", "L5": "stable, behind the planet", "L1": "towards the star",
+		"L2": "behind the planet, in shade", "L3": "opposite side of the orbit", "": "the planet itself"}
+	var out []string
+	for j, r := range pp.rows() {
+		v, note := pp.loc, p.unitLabels[pp.loc]
+		switch r {
+		case "system":
+			v, note = pp.system, p.unitLabels["star:"+pp.system]
+		case "lagrange":
+			v, note = cmp.Or(pp.lag, "—"), notes[pp.lag]
+		}
+		cursor := "  "
+		if focused && j == clamp(pp.row, len(pp.rows())) {
+			cursor = sSel.Render("▸ ")
+		}
+		out = append(out, label+cursor+sMuted.Render(fmt.Sprintf("%-10s◂ ", r+":"))+sText.Render(v)+sMuted.Render(strings.TrimRight(" ▸  "+note, " ")))
+		label = strings.Repeat(" ", 16)
+	}
+	return out
 }
 
 func (p *cmdPopup) args() map[string]string {
 	out := map[string]string{}
 	for i, a := range p.cmd.Args {
-		if opts := p.options(i); opts != nil {
+		if pp := p.places[i]; pp != nil {
+			out[a.Name] = pp.value()
+		} else if opts := p.options(i); opts != nil {
 			out[a.Name] = opts[p.choice[i]]
 		} else if p.checklistAt(i) {
 			out[a.Name] = p.checkedCodes()
@@ -597,7 +802,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 				cmd := p.pickEntry(vis[clamp(p.pick, len(vis))])
 				m.setupStock()
 				m.setupChecklist()
-				return tea.Batch(cmd, m.loadSites())
+				return tea.Batch(cmd, m.loadSites(), m.setupPlaces())
 			}
 		default:
 			k = strings.ToLower(k)
@@ -609,6 +814,11 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 	case stageForm:
 		if p.rowsAt(p.focus) && p.updateRows(k) || p.checklistAt(p.focus) && p.updateChecklist(k) {
 			return nil
+		}
+		if pp := p.places[p.focus]; pp != nil {
+			if ok, cmd := m.updatePlace(pp, p.focus, k); ok {
+				return cmd
+			}
 		}
 		opts := p.options(p.focus)
 		switch {
@@ -632,7 +842,7 @@ func (m *Model) updateCommand(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			p.err, p.stage = "", stageReview
 			return m.startReview()
-		case opts == nil && !p.rowsAt(p.focus) && !p.checklistAt(p.focus):
+		case opts == nil && !p.rowsAt(p.focus) && !p.checklistAt(p.focus) && p.places[p.focus] == nil:
 			var cmd tea.Cmd
 			p.inputs[p.focus], cmd = p.inputs[p.focus].Update(msg)
 			return cmd
@@ -810,6 +1020,13 @@ func (m *Model) commandOverlay(h int) string {
 				hints = "↑/↓ device · space tick · enter continue · esc close"
 				continue
 			}
+			if pp := p.places[i]; pp != nil {
+				lines = append(lines, p.placeLines(label, pp, i == p.focus)...)
+				if i == p.focus {
+					hints = "↑/↓ row · ←/→ choose · tab next field · enter continue · esc close"
+				}
+				continue
+			}
 			if p.rowsAt(i) {
 				lines = append(lines, p.rowLines(label, i == p.focus)...)
 				hints = "↑/↓ resource · ←/→ 10 less/more · type an amount · enter continue · esc close"
@@ -819,7 +1036,7 @@ func (m *Model) commandOverlay(h int) string {
 				lines = append(lines, strings.Repeat(" ", 17)+sWarn.Render("no stock known at "+cmp.Or(p.location, "this location")+" · type the amounts"))
 			}
 			value := p.inputs[i].View()
-			if (a.Kind == commands.Site || a.Kind == commands.Place) && p.loadingSites {
+			if a.Kind == commands.Site && p.loadingSites {
 				value = sInfo.Render("◐ reading locations…")
 			}
 			if opts := p.options(i); opts != nil {
