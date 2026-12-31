@@ -215,8 +215,13 @@ func (p *cmdPopup) options(i int) []string {
 	return nil
 }
 
-// stepLabels names the args drawn as stepper rows, the way a place is: "resource: ◂ carbon ▸".
-var stepLabels = map[commands.ArgKind]string{commands.Resource: "resource", commands.Site: "site"}
+// stepLabel names a choice arg's stepper row, the way a place is drawn: "resource: ◂ carbon ▸".
+func stepLabel(a commands.Arg) string {
+	if a.Kind == commands.Site {
+		return "site"
+	}
+	return cmp.Or(map[string]string{"resource_type": "resource", "replicant_code": "replicant", "device_type": "device"}[a.Name], strings.ReplaceAll(a.Name, "_", " "))
+}
 
 // workerTypes names the device types each controller kind runs.
 var workerTypes = map[string][]string{"mining": {"mining"}, "transport": {"transport", "hauler", "freighter"}, "survey": {"survey"}}
@@ -1021,7 +1026,8 @@ func (m *Model) commandOverlay(h int) string {
 			if i == p.focus {
 				label = sPrimary.Render(fmt.Sprintf("%-16s", a.Name))
 			}
-			if stepped := stepLabels[a.Kind]; stepped != "" {
+			if p.options(i) != nil {
+				stepped := stepLabel(a)
 				cursor := "  "
 				if i == p.focus {
 					cursor = sSel.Render("▸ ")

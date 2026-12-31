@@ -2452,3 +2452,12 @@ func TestStartMiningStepsResourceAndSite(t *testing.T) {
 		t.Fatalf("→ should step the resource and leave any site, got %v", got)
 	}
 }
+
+func TestEveryChoiceArgIsAStepperRow(t *testing.T) {
+	m := controllerModel(t)
+	typeText(m, "gather_salvage")
+	send(m, "enter")
+	if out := screen(m); !strings.Contains(out, "recall:   ◂ yes ▸") {
+		t.Fatalf("recall should be a stepper row like the place picker:\n%s", out)
+	}
+}
