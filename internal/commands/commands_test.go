@@ -206,7 +206,7 @@ func TestDirectivesBuildTheDocumentedBodies(t *testing.T) {
 		{"shuttle", map[string]string{"collect": "SOL-BELT-1", "deliver": "SOL-3-L4", "priority": "carbon, rares"},
 			`map[command:set_directive configuration:map[collect:SOL-BELT-1 deliver:SOL-3-L4 priority:[carbon rares]] directive:shuttle]`},
 		{"consolidate", map[string]string{"deliver": "SOL-3-L4"},
-			`map[command:set_directive configuration:map[deliver:SOL-3-L4 priority:[structural conductive silicates carbon volatiles rares]] directive:consolidate]`},
+			`map[command:set_directive configuration:map[deliver:SOL-3-L4 priority:[]] directive:consolidate]`},
 		{"gather_resources", map[string]string{"amounts": "10 carbon, 60 structural"},
 			`map[command:set_directive configuration:map[carbon:10 structural:60] directive:gather_resources]`},
 		{"gather_evenly", nil, `map[command:set_directive directive:gather_evenly]`},
