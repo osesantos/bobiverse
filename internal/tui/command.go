@@ -624,28 +624,31 @@ func (m *Model) setupPlaces() tea.Cmd {
 		return nil
 	}
 	p.places = map[int]*placePick{}
+	here := cmp.Or(m.destStar(game.Replicant{Destination: p.location}), p.star) // a device may stand in another system
 	var cmds []tea.Cmd
 	for i, a := range p.cmd.Args {
 		if !isPlaceArg(a) {
 			continue
 		}
-		pp := newPlacePick(a, p.star, p.prefill[a.Name])
+		pp := newPlacePick(a, here, p.prefill[a.Name])
 		if pp.galaxy {
 			if p.unitLabels == nil {
 				p.unitLabels = map[string]string{}
 			}
-			for _, st := range starsFrom(m.snap.Stars, p.star) {
+			for _, st := range starsFrom(m.snap.Stars, here) {
 				pp.systems = append(pp.systems, st.Designation)
-				p.unitLabels["star:"+st.Designation] = cmp.Or(map[bool]string{true: "here"}[st.Designation == p.star], fmt.Sprintf("%.1f ly", st.dist))
+				p.unitLabels["star:"+st.Designation] = cmp.Or(map[bool]string{true: "here"}[st.Designation == here], fmt.Sprintf("%.1f ly", st.dist))
 			}
-			pp.system = cmp.Or(m.destStar(game.Replicant{Destination: pp.loc}), p.star, slices.Concat(pp.systems, []string{""})[0])
+			pp.system = cmp.Or(m.destStar(game.Replicant{Destination: pp.loc}), here, slices.Concat(pp.systems, []string{""})[0])
 		}
 		if pp.system == "" {
 			continue // no star known: the arg stays typed
 		}
+		pp.systems = append([]string{here}, slices.DeleteFunc(pp.systems, func(st string) bool { return st == here || st == "" })...)
 		if !slices.Contains(pp.systems, pp.system) {
-			pp.systems = append([]string{pp.system}, pp.systems...)
+			pp.systems = append(pp.systems, pp.system)
 		}
+		pp.systems = slices.DeleteFunc(pp.systems, func(st string) bool { return st == "" })
 		p.places[i] = pp
 		cmds = append(cmds, m.loadPlace(i))
 	}

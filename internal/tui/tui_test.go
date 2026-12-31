@@ -2409,3 +2409,26 @@ func TestRenameNamesThePlanetNotALagrangePoint(t *testing.T) {
 		t.Fatalf("rename should send the planet itself, got %q %v", pp.value(), pp.rows())
 	}
 }
+
+func TestFerryStartsInTheSystemTheDeviceIsIn(t *testing.T) {
+	m, _ := commandModel(t)
+	r := &m.snap.Replicants[0]
+	other := ""
+	for _, st := range m.snap.Stars {
+		if st.Designation != r.Star {
+			other = st.Designation
+			break
+		}
+	}
+	r.Devices = append(r.Devices, game.Device{Code: "TC91FF22", Type: "ami_transport_controller", Location: other + "-1", Features: []string{"ami"},
+		Commands: []string{"set_directive"}})
+	send(m, "2", "enter")
+	m.devSel = len(r.Devices) - 1
+	send(m, "a")
+	typeText(m, "ferry")
+	send(m, "enter")
+	pp := m.cmdp.places[0]
+	if pp == nil || pp.system != other || pp.systems[0] != other {
+		t.Fatalf("ferry should start in %s, where the controller is, got %+v", other, pp)
+	}
+}
