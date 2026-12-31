@@ -2432,3 +2432,23 @@ func TestFerryStartsInTheSystemTheDeviceIsIn(t *testing.T) {
 		t.Fatalf("ferry should start in %s, where the controller is, got %+v", other, pp)
 	}
 }
+
+func TestStartMiningStepsResourceAndSite(t *testing.T) {
+	m, _ := commandModel(t)
+	r := &m.snap.Replicants[0]
+	r.Devices = append(r.Devices, game.Device{Code: "MD000001", Type: "mining_drone", Location: r.Location})
+	send(m, "2", "enter")
+	m.devSel = len(r.Devices) - 1
+	send(m, "a")
+	typeText(m, "start")
+	send(m, "enter")
+	m.cmdp.sites = []string{"SOL-4-SAL-1"}
+	out := screen(m)
+	if !strings.Contains(out, "resource: ◂ structural ▸") || !strings.Contains(out, "site:     ◂ any site ▸") {
+		t.Fatalf("start_mining should show resource and site steppers:\n%s", out)
+	}
+	send(m, "right", "tab")
+	if got := m.cmdp.args(); got["resource_type"] != commands.Resources[1] || got["target"] != "" {
+		t.Fatalf("→ should step the resource and leave any site, got %v", got)
+	}
+}

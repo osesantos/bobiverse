@@ -215,6 +215,9 @@ func (p *cmdPopup) options(i int) []string {
 	return nil
 }
 
+// stepLabels names the args drawn as stepper rows, the way a place is: "resource: ◂ carbon ▸".
+var stepLabels = map[commands.ArgKind]string{commands.Resource: "resource", commands.Site: "site"}
+
 // workerTypes names the device types each controller kind runs.
 var workerTypes = map[string][]string{"mining": {"mining"}, "transport": {"transport", "hauler", "freighter"}, "survey": {"survey"}}
 
@@ -1017,6 +1020,13 @@ func (m *Model) commandOverlay(h int) string {
 			label := sMuted.Render(fmt.Sprintf("%-16s", a.Name))
 			if i == p.focus {
 				label = sPrimary.Render(fmt.Sprintf("%-16s", a.Name))
+			}
+			if stepped := stepLabels[a.Kind]; stepped != "" {
+				cursor := "  "
+				if i == p.focus {
+					cursor = sSel.Render("▸ ")
+				}
+				label = cursor + sMuted.Render(fmt.Sprintf("%-10s", stepped+":"))
 			}
 			if p.checklistAt(i) {
 				lines = append(lines, p.checklistLines(label, i == p.focus)...)
